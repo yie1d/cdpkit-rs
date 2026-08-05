@@ -34,7 +34,11 @@ async fn start_mock_server() -> (SocketAddr, tokio::task::JoinHandle<()>) {
                                     "Test.error" => {
                                         let resp = json!({
                                             "id": id,
-                                            "error": {"code": -32000, "message": "test error"}
+                                            "error": {
+                                                "code": -32000,
+                                                "message": "test error",
+                                                "data": {"reason": "details"}
+                                            }
                                         });
                                         let _ = write
                                             .send(Message::Text(resp.to_string().into()))
@@ -216,6 +220,19 @@ async fn start_recording_server() -> (
     (addr, message_rx, handle)
 }
 
+async fn start_malformed_response_server() -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let _ = ws.next().await.unwrap().unwrap();
+        use futures::SinkExt;
+        ws.send(Message::Text("{not-json".into())).await.unwrap();
+    });
+    (addr, handle)
+}
+
 #[derive(Debug, Clone, Serialize)]
 struct TestEcho {
     value: String,
@@ -295,12 +312,47 @@ async fn protocol_error_returned() {
     let err = TestError {}.send(&cdp).await.unwrap_err();
 
     match err {
-        CdpError::Protocol { code, message } => {
+        CdpError::Protocol {
+            code,
+            message,
+            data,
+        } => {
             assert_eq!(code, -32000);
             assert_eq!(message, "test error");
+            assert_eq!(data, Some(json!({"reason": "details"})));
         }
         other => panic!("Expected Protocol error, got: {:?}", other),
     }
+}
+
+#[tokio::test]
+async fn malformed_response_fails_pending_command_without_waiting_for_timeout() {
+    let (addr, server) = start_malformed_response_server().await;
+    let cdp = CDP::connect_ws(&format!("ws://127.0.0.1:{}", addr.port()))
+        .await
+        .unwrap();
+    cdp.set_command_timeout(Duration::from_secs(5)).unwrap();
+
+    let error = tokio::time::timeout(
+        Duration::from_millis(500),
+        cdp.send_raw("Test.malformed", json!({})),
+    )
+    .await
+    .expect("malformed response was converted into a command timeout")
+    .unwrap_err();
+
+    assert!(matches!(error, CdpError::InvalidProtocolMessage(_)));
+    cdp.closed().await;
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn secure_websocket_urls_are_rejected_before_network_io() {
+    let error = match CDP::connect_ws("wss://127.0.0.1:9/devtools/browser/test").await {
+        Ok(_) => panic!("wss:// unexpectedly connected"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, CdpError::UnsupportedConfiguration(_)));
 }
 
 #[tokio::test]
@@ -1081,7 +1133,7 @@ async fn command_timeout_triggers() {
     let cdp = CDP::connect_ws(&url).await.unwrap();
 
     // Set a very short timeout
-    cdp.set_command_timeout(Duration::from_millis(100));
+    cdp.set_command_timeout(Duration::from_millis(100)).unwrap();
 
     let err = TestEcho {
         value: "timeout-test".into(),

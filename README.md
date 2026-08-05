@@ -49,8 +49,8 @@ chrome --headless --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 - **flatten mode** — `AttachToTarget` / `SetAutoAttach` default to `flatten: true` (required for session events to work). Calling `with_flatten(false)` now fails explicitly with `CdpError::UnsupportedConfiguration(...)` instead of silently creating an unsupported non-flatten session.
 - **Event ordering** — Always subscribe to events *before* triggering the action that produces them, otherwise events may be lost.
 - **Event channel** — Every subscription explicitly chooses `EventBuffer::Unbounded` or `EventBuffer::Bounded(NonZeroUsize)` and yields `Result<T, CdpError>`. A bounded overflow drains buffered items, yields one `CdpError::EventStreamOverflow`, then ends without blocking the connection read loop.
-- **Connection inputs** — `CDP::connect(...)` accepts only `host:port` or `http://host:port` and always requests `/json/version`. Use `CDP::connect_ws(...)` for a complete `ws://` or `wss://` DevTools URL; other discovery schemes, paths, and missing ports return `CdpError::InvalidDiscoveryInput`.
-- **Connection errors** — `CdpError` has specific variants for each failure phase: `Io`, `DiscoveryTimeout`, `HandshakeTimeout`, `HttpStatus`, `InvalidDiscoveryInput`, `InvalidDiscoveryResponse`. Use `err.is_connection_failed()` or `err.is_timeout()` for broad checks.
+- **Connection inputs** — `CDP::connect(...)` accepts only `host:port` or `http://host:port` and always requests `/json/version`. Discovery requires one valid `Content-Length` header and rejects transfer-encoded or ambiguous responses. Use `CDP::connect_ws(...)` for a complete `ws://` DevTools URL; `wss://` is not supported.
+- **Connection errors** — `CdpError` has specific variants for connection, discovery, and malformed CDP messages. CDP command errors retain the upstream `code`, `message`, and optional `data` value.
 - **CloseReason** — `CDP::close_reason()` returns why the connection ended (`Normal` / `Remote` / `Error`). The connection is also closed automatically when all `CDP` handles are dropped.
 - **Shutdown wait** — `CDP::closed().await` resolves when the background message loop has actually finished shutting the WebSocket down.
 
@@ -59,7 +59,6 @@ chrome --headless --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 ```rust
 use cdpkit::{CDP, EventBuffer, page, target};
 use futures::StreamExt;
-use std::num::NonZeroUsize;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -131,7 +130,7 @@ cargo run -p cdpkit_codegen
 # The generated code will be written to cdpkit/src/protocol.rs
 ```
 
-To intentionally refresh the snapshot, first choose an immutable upstream commit and update `PROTOCOL_REVISION` in `cdpkit_codegen/src/fetch.rs`. Then run `cargo run -p cdpkit_codegen -- --update`, update `cdpkit_codegen/protocol/README.md`, review both JSON inputs and the generated diff, and commit them together. Normal generation and CI are offline and byte-for-byte stable.
+To intentionally refresh the snapshot, first choose an immutable upstream commit and update `PROTOCOL_REVISION` in `cdpkit_codegen/src/snapshot.rs`. Then run `cargo run -p cdpkit_codegen -- --update`, update `cdpkit_codegen/protocol/README.md`, review both JSON inputs and the generated diff, and commit them together. Normal generation and CI are offline and byte-for-byte stable. Published bindings expose this exact commit as `CDP_PROTOCOL_REVISION` (`f8bae521a2574e3e414b4268d2b9be2b2a633ecf`).
 
 ### How It Works
 

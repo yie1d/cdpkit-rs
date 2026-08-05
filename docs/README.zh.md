@@ -47,8 +47,8 @@ chrome --headless --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 - **flatten 模式** — `AttachToTarget` / `SetAutoAttach` 默认 `flatten: true`（session 事件正常工作的前提）。现在显式传 `with_flatten(false)` 会直接返回 `CdpError::UnsupportedConfiguration(...)`，不再静默创建本库不支持的 non-flatten session。
 - **事件订阅顺序** — 必须在触发动作之前订阅事件，否则事件可能丢失。
 - **事件通道** — 每个订阅都显式选择 `EventBuffer::Unbounded` 或 `EventBuffer::Bounded(NonZeroUsize)`，并产生 `Result<T, CdpError>`。有界流溢出时会先交付已有缓冲项，再返回一次 `CdpError::EventStreamOverflow` 并结束。
-- **连接输入** — `CDP::connect(...)` 只接受 `host:port` 或 `http://host:port` 并固定请求 `/json/version`。完整的 `ws://` 或 `wss://` DevTools URL 必须传给 `CDP::connect_ws(...)`。
-- **连接错误** — `CdpError` 针对每个失败阶段有专用变体：`Io`、`DiscoveryTimeout`、`HandshakeTimeout`、`HttpStatus`、`InvalidDiscoveryInput`、`InvalidDiscoveryResponse`。可用 `err.is_connection_failed()` 或 `err.is_timeout()` 做宽泛判断。
+- **连接输入** — `CDP::connect(...)` 只接受 `host:port` 或 `http://host:port` 并固定请求 `/json/version`。Discovery 响应必须有且仅有一个合法的 `Content-Length`，不接受 transfer encoding 或歧义分帧。完整 `ws://` DevTools URL 使用 `CDP::connect_ws(...)`；不支持 `wss://`。
+- **连接错误** — `CdpError` 分别表达连接、discovery 和畸形 CDP 消息。CDP 命令错误会完整保留上游 `code`、`message` 和可选 `data`。
 - **CloseReason** — `CDP::close_reason()` 返回连接关闭原因（`Normal` / `Remote` / `Error`）。所有 `CDP` handle drop 后连接会自动关闭。
 - **关闭等待** — `CDP::closed().await` 会在后台消息循环真正完成 WebSocket shutdown 后才返回。
 
@@ -57,7 +57,6 @@ chrome --headless --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 ```rust
 use cdpkit::{CDP, EventBuffer, page, target};
 use futures::StreamExt;
-use std::num::NonZeroUsize;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -129,11 +128,11 @@ cargo run -p cdpkit_codegen
 # 生成的代码将写入 cdpkit/src/protocol.rs
 ```
 
-只有在明确更新协议快照时，才先选择不可变的上游 commit，更新 `cdpkit_codegen/src/fetch.rs` 中的 `PROTOCOL_REVISION`，再运行 `cargo run -p cdpkit_codegen -- --update`。应同时更新快照来源说明，审查并提交两份 JSON 输入和生成结果。默认生成与 CI 不依赖实时网络。
+只有在明确更新协议快照时，才先选择不可变的上游 commit，更新 `cdpkit_codegen/src/snapshot.rs` 中的 `PROTOCOL_REVISION`，再运行 `cargo run -p cdpkit_codegen -- --update`。应同时更新快照来源说明，审查并提交两份 JSON 输入和生成结果。默认生成与 CI 不依赖实时网络。
 
 ### 工作原理
 
-1. **读取协议** - 读取已提交的 `browser_protocol.json` 与 `js_protocol.json`（`--update` 会重新下载显式固定的上游 revision）
+1. **读取协议** - 读取已提交的 `browser_protocol.json` 与 `js_protocol.json`（`--update` 会重新下载显式固定的上游 revision；发布绑定通过 `CDP_PROTOCOL_REVISION` 暴露该 commit）
 2. **解析规范** - 将协议定义解析为 Rust 数据结构
 3. **生成代码** - 为所有 CDP 域、命令和事件生成类型安全的 Rust 代码
 4. **输出** - 将生成的代码写入 `cdpkit/src/protocol.rs`

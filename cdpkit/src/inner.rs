@@ -96,7 +96,7 @@ struct SharedConnectionState {
     finalized: AtomicBool,
     close_complete: watch::Sender<bool>,
     _close_complete_rx: watch::Receiver<bool>,
-    command_timeout_ms: AtomicU64,
+    command_timeout: Mutex<Duration>,
     close_reason: std::sync::Mutex<Option<crate::CloseReason>>,
 }
 
@@ -126,7 +126,7 @@ impl CDPInner {
             finalized: AtomicBool::new(false),
             close_complete,
             _close_complete_rx: close_complete_rx,
-            command_timeout_ms: AtomicU64::new(DEFAULT_COMMAND_TIMEOUT.as_millis() as u64),
+            command_timeout: Mutex::new(DEFAULT_COMMAND_TIMEOUT),
             close_reason: std::sync::Mutex::new(None),
         });
         let inner = Arc::new(Self {
@@ -151,10 +151,18 @@ impl CDPInner {
         self.shared.shutdown_requested.load(Ordering::Acquire)
     }
 
-    pub fn set_command_timeout(&self, timeout: Duration) {
-        self.shared
-            .command_timeout_ms
-            .store(timeout.as_millis() as u64, Ordering::Relaxed);
+    pub fn set_command_timeout(&self, timeout: Duration) -> Result<(), CdpError> {
+        if tokio::time::Instant::now().checked_add(timeout).is_none() {
+            return Err(CdpError::UnsupportedConfiguration(
+                "command timeout is too large to represent as a runtime deadline".to_string(),
+            ));
+        }
+        *self
+            .shared
+            .command_timeout
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = timeout;
+        Ok(())
     }
 
     pub fn close_reason(&self) -> Option<crate::CloseReason> {
@@ -174,7 +182,11 @@ impl CDPInner {
     }
 
     fn command_timeout(&self) -> Duration {
-        Duration::from_millis(self.shared.command_timeout_ms.load(Ordering::Relaxed))
+        *self
+            .shared
+            .command_timeout
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
     }
 
     pub async fn send_command<C: Method>(
@@ -344,10 +356,16 @@ impl ConnectionTask {
                     match msg {
                         Some(Ok(Message::Text(text))) => {
                             trace!("Received message: {}", text);
-                            if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                                self.handle_message(value);
-                            } else {
-                                warn!("Failed to parse message as JSON: {}", text);
+                            match serde_json::from_str::<Value>(&text) {
+                                Ok(value) => self.handle_message(value),
+                                Err(error) => {
+                                    let detail = error.to_string();
+                                    warn!(error = %detail, "Failed to parse CDP message as JSON");
+                                    self.shared.fail_all_invalid_protocol(&detail);
+                                    break crate::CloseReason::Error(format!(
+                                        "invalid CDP protocol message: {detail}"
+                                    ));
+                                }
                             }
                         }
                         Some(Ok(Message::Close(frame))) => {
@@ -434,8 +452,13 @@ impl ConnectionTask {
                         .and_then(|v| v.as_str())
                         .unwrap_or("Unknown error")
                         .to_string();
+                    let data = error.get("data").cloned();
                     warn!(id = id, code = code, message = %message, "Command failed");
-                    let _ = tx.send(Err(CdpError::Protocol { code, message }));
+                    let _ = tx.send(Err(CdpError::Protocol {
+                        code,
+                        message,
+                        data,
+                    }));
                 } else {
                     let result = value.get("result").cloned().unwrap_or(Value::Null);
                     trace!(id = id, "Command succeeded");
@@ -512,6 +535,16 @@ impl SharedConnectionState {
         let sender = lock_pending(&self.pending).entries.remove(&id);
         if let Some(sender) = sender {
             let _ = sender.send(Err(error));
+        }
+    }
+
+    fn fail_all_invalid_protocol(&self, detail: &str) {
+        let pending = {
+            let mut pending = lock_pending(&self.pending);
+            std::mem::take(&mut pending.entries)
+        };
+        for (_, sender) in pending {
+            let _ = sender.send(Err(CdpError::InvalidProtocolMessage(detail.to_string())));
         }
     }
 
@@ -720,7 +753,7 @@ mod tests {
             finalized: AtomicBool::new(false),
             close_complete,
             _close_complete_rx: close_complete_rx,
-            command_timeout_ms: AtomicU64::new(DEFAULT_COMMAND_TIMEOUT.as_millis() as u64),
+            command_timeout: Mutex::new(DEFAULT_COMMAND_TIMEOUT),
             close_reason: Mutex::new(None),
         };
 
@@ -746,7 +779,7 @@ mod tests {
             finalized: AtomicBool::new(false),
             close_complete,
             _close_complete_rx: close_complete_rx,
-            command_timeout_ms: AtomicU64::new(DEFAULT_COMMAND_TIMEOUT.as_millis() as u64),
+            command_timeout: Mutex::new(DEFAULT_COMMAND_TIMEOUT),
             close_reason: Mutex::new(None),
         });
         let (tx, rx) = mpsc::channel(1);
@@ -814,7 +847,7 @@ mod tests {
             finalized: AtomicBool::new(false),
             close_complete,
             _close_complete_rx: close_complete_rx,
-            command_timeout_ms: AtomicU64::new(DEFAULT_COMMAND_TIMEOUT.as_millis() as u64),
+            command_timeout: Mutex::new(DEFAULT_COMMAND_TIMEOUT),
             close_reason: Mutex::new(None),
         });
         let connection_task = ConnectionTask {
@@ -891,7 +924,7 @@ mod tests {
             finalized: AtomicBool::new(false),
             close_complete,
             _close_complete_rx: close_complete_rx,
-            command_timeout_ms: AtomicU64::new(DEFAULT_COMMAND_TIMEOUT.as_millis() as u64),
+            command_timeout: Mutex::new(DEFAULT_COMMAND_TIMEOUT),
             close_reason: Mutex::new(None),
         };
 
@@ -1031,7 +1064,7 @@ mod tests {
         )
         .await
         .unwrap();
-        inner.set_command_timeout(Duration::from_secs(5));
+        inner.set_command_timeout(Duration::from_secs(5)).unwrap();
         let command_inner = Arc::clone(&inner);
         let command = tokio::spawn(async move {
             tokio::time::timeout(
@@ -1063,7 +1096,7 @@ mod tests {
             finalized: AtomicBool::new(false),
             close_complete,
             _close_complete_rx: close_complete_rx,
-            command_timeout_ms: AtomicU64::new(50),
+            command_timeout: Mutex::new(Duration::from_millis(50)),
             close_reason: Mutex::new(None),
         });
         let (tx, _rx) = mpsc::channel(1);
@@ -1107,7 +1140,7 @@ mod tests {
             finalized: AtomicBool::new(false),
             close_complete,
             _close_complete_rx: close_complete_rx,
-            command_timeout_ms: AtomicU64::new(DEFAULT_COMMAND_TIMEOUT.as_millis() as u64),
+            command_timeout: Mutex::new(DEFAULT_COMMAND_TIMEOUT),
             close_reason: Mutex::new(None),
         });
         let (expired_tx, expired_rx) = oneshot::channel();
@@ -1167,7 +1200,7 @@ mod tests {
             finalized: AtomicBool::new(false),
             close_complete,
             _close_complete_rx: close_complete_rx,
-            command_timeout_ms: AtomicU64::new(DEFAULT_COMMAND_TIMEOUT.as_millis() as u64),
+            command_timeout: Mutex::new(DEFAULT_COMMAND_TIMEOUT),
             close_reason: Mutex::new(None),
         });
         let (timed_out_tx, timed_out_rx) = oneshot::channel();
@@ -1259,7 +1292,9 @@ mod tests {
         )
         .await
         .unwrap();
-        inner.set_command_timeout(Duration::from_millis(50));
+        inner
+            .set_command_timeout(Duration::from_millis(50))
+            .unwrap();
         assert!(matches!(
             inner
                 .send_raw("Test.late", serde_json::json!({}), None)
@@ -1268,7 +1303,9 @@ mod tests {
         ));
         wait_for_pending_len(&inner, 0).await;
 
-        inner.set_command_timeout(Duration::from_millis(500));
+        inner
+            .set_command_timeout(Duration::from_millis(500))
+            .unwrap();
         let response = inner
             .send_raw("Test.current", serde_json::json!({}), None)
             .await
@@ -1342,5 +1379,36 @@ mod tests {
         assert!(inner.close_reason().is_some());
         assert!(lock_pending(&inner.shared.pending).entries.is_empty());
         assert!(events.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn command_timeout_preserves_the_full_duration() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            while ws.next().await.is_some() {}
+        });
+        let inner = CDPInner::connect(
+            &format!("ws://127.0.0.1:{}", addr.port()),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+
+        let precise = Duration::from_nanos(1);
+        inner.set_command_timeout(precise).unwrap();
+        assert_eq!(inner.command_timeout(), precise);
+
+        assert!(matches!(
+            inner.set_command_timeout(Duration::MAX),
+            Err(CdpError::UnsupportedConfiguration(_))
+        ));
+        assert_eq!(inner.command_timeout(), precise);
+
+        inner.close();
+        inner.closed().await;
+        server.await.unwrap();
     }
 }

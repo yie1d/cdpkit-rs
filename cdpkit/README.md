@@ -1,6 +1,6 @@
 # cdpkit
 
-**[English](../README.md)** | [中文文档](../docs/README.zh.md)
+**[English](https://github.com/yie1d/cdpkit-rs/blob/main/README.md)** | [中文文档](https://github.com/yie1d/cdpkit-rs/blob/main/docs/README.zh.md)
 
 Type-safe Rust [Chrome DevTools Protocol (CDP)](https://chromedevtools.github.io/devtools-protocol/) client with async/await support.
 
@@ -37,14 +37,13 @@ chrome --headless --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 
 > **Important:** If Chrome is already running, `--remote-debugging-port` will be ignored (Chrome merges into the existing instance). Use `--user-data-dir` to force a separate instance, or close all Chrome windows/processes first.
 
-> **Using your existing logged-in Chrome?** Chrome 136+ supports a toggle that lets you connect to your real profile without launching a new instance. See **[Connecting to Your Existing Chrome](../docs/connect-existing-chrome.md)**.
+> **Using your existing logged-in Chrome?** Chrome 136+ supports a toggle that lets you connect to your real profile without launching a new instance. See **[Connecting to Your Existing Chrome](https://github.com/yie1d/cdpkit-rs/blob/main/docs/connect-existing-chrome.md)**.
 
 ## Quick Start
 
 ```rust
 use cdpkit::{CDP, EventBuffer, page, target};
 use futures::StreamExt;
-use std::num::NonZeroUsize;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -105,8 +104,9 @@ futures = "0.3"
 - **Event ordering** — Subscribe before triggering the action that produces an event, otherwise that event can be missed.
 - **flatten mode** — `AttachToTarget` / `SetAutoAttach` default to `flatten: true` (required for session events to work). Calling `with_flatten(false)` now fails explicitly with `CdpError::UnsupportedConfiguration(...)`.
 - **Event buffering** — Every event stream explicitly chooses `EventBuffer::Unbounded` or `EventBuffer::Bounded(NonZeroUsize)` and yields `Result<T, CdpError>`. A bounded overflow drains buffered items, yields one overflow error, then ends.
-- **Connection inputs** — `CDP::connect(...)` accepts only `host:port` or `http://host:port` and always requests `/json/version`. Use `CDP::connect_ws(...)` for a complete `ws://` or `wss://` DevTools URL.
-- **Connection errors** — `CdpError` has specific variants for each failure phase: `Io`, `DiscoveryTimeout`, `HandshakeTimeout`, `HttpStatus`, `InvalidDiscoveryInput`, `InvalidDiscoveryResponse`. Use `err.is_connection_failed()` or `err.is_timeout()` for broad checks.
+- **Connection inputs** — `CDP::connect(...)` accepts only `host:port` or `http://host:port` and always requests `/json/version`. Discovery requires one valid `Content-Length` and rejects ambiguous framing. Use `CDP::connect_ws(...)` for a complete `ws://` URL; `wss://` is not supported.
+- **Connection errors** — `CdpError` distinguishes connection, discovery, and malformed CDP messages. Command errors preserve upstream `code`, `message`, and optional `data`.
+- **Protocol snapshot** — `CDP_PROTOCOL_REVISION` identifies the exact immutable devtools-protocol commit used to generate this release.
 - **CloseReason** — `CDP::close_reason()` returns why the connection ended (`Normal` / `Remote` / `Error`). The connection is also closed automatically when all `CDP` handles are dropped.
 - **Shutdown wait** — `CDP::closed().await` resolves when the background message loop has actually finished shutting the WebSocket down.
 
@@ -114,7 +114,7 @@ futures = "0.3"
 
 - **[Examples](examples/)** - Working code examples
 - **[API Reference](https://docs.rs/cdpkit)** - Full API documentation
-- **[Connect to Existing Chrome](../docs/connect-existing-chrome.md)** - Use your logged-in Chrome profile (Chrome 136+)
+- **[Connect to Existing Chrome](https://github.com/yie1d/cdpkit-rs/blob/main/docs/connect-existing-chrome.md)** - Use your logged-in Chrome profile (Chrome 136+)
 
 ## Why cdpkit?
 
@@ -175,7 +175,6 @@ while let Some(event) = request_events.next().await {
         Err(err) => eprintln!("Failed to decode event: {err}"),
     }
 }
-println!("Dropped events: {}", request_stats.dropped_events());
 ```
 
 ### Compile-Time Type Safety
@@ -209,8 +208,8 @@ cdpkit is ideal for:
 
 Licensed under either of:
 
-- Apache License, Version 2.0 ([LICENSE-APACHE](../LICENSE-APACHE) or http://www.apache.org/licenses/LICENSE-2.0)
-- MIT license ([LICENSE-MIT](../LICENSE-MIT) or http://opensource.org/licenses/MIT)
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or http://www.apache.org/licenses/LICENSE-2.0)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or http://opensource.org/licenses/MIT)
 
 at your option.
 

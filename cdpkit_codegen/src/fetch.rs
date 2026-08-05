@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-const PROTOCOL_REVISION: &str = "f8bae521a2574e3e414b4268d2b9be2b2a633ecf";
+use crate::snapshot::PROTOCOL_REVISION;
 const PROTOCOL_BASE_URL: &str =
     "https://raw.githubusercontent.com/ChromeDevTools/devtools-protocol";
 

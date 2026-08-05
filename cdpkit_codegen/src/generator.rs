@@ -3,6 +3,7 @@ use crate::{
     ident::{Identifier, IdentifierNamespace},
     parser::{Command, Domain, Event, Property, Protocol, TypeDef, TypeRef},
     semantic::{self, SemanticModel},
+    snapshot::PROTOCOL_REVISION,
 };
 use std::collections::HashMap;
 
@@ -46,6 +47,7 @@ pub(crate) fn generate_code(protocols: &[Protocol]) -> Result<String, GeneratorE
     let mut output = String::new();
 
     output.push_str("// Auto-generated from Chrome DevTools Protocol\n");
+    output.push_str(&format!("// Protocol revision: {PROTOCOL_REVISION}\n"));
     output.push_str("// DO NOT EDIT MANUALLY  OvO\n\n");
     output.push_str("#![allow(dead_code, unused_imports, clippy::all)]\n\n");
     output.push_str("use serde::{Deserialize, Serialize};\n");
@@ -57,6 +59,11 @@ pub(crate) fn generate_code(protocols: &[Protocol]) -> Result<String, GeneratorE
         output.push_str(&format!(
             "pub const CDP_VERSION: &str = {};\n\n",
             rust_string_literal(&version)
+        ));
+        output.push_str("/// Immutable upstream devtools-protocol commit used for generation.\n");
+        output.push_str(&format!(
+            "pub const CDP_PROTOCOL_REVISION: &str = {};\n\n",
+            rust_string_literal(PROTOCOL_REVISION)
         ));
     }
 

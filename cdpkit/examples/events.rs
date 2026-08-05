@@ -1,6 +1,9 @@
 // Event handling example: Listen to multiple CDP events
+mod support;
+
 use cdpkit::{page, target, EventBuffer, CDP};
 use futures::StreamExt;
+use std::io;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -12,60 +15,72 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result = target::methods::CreateTarget::new("about:blank")
         .send(&cdp)
         .await?;
-    let attach = target::methods::AttachToTarget::new(result.target_id)
-        .with_flatten(true)
-        .send(&cdp)
-        .await?;
-    let session = cdp.session(attach.session_id);
+    let target_id = result.target_id.clone();
+    let operation = async {
+        let attach = target::methods::AttachToTarget::new(result.target_id)
+            .with_flatten(true)
+            .send(&cdp)
+            .await?;
+        let session = cdp.session(attach.session_id);
 
-    // Enable page domain
-    page::methods::Enable::new().send(&session).await?;
+        // Enable page domain
+        page::methods::Enable::new().send(&session).await?;
 
-    // Subscribe to page events (session-filtered)
-    let buffer = EventBuffer::Unbounded;
-    let mut load_events = page::events::LoadEventFired::subscribe(&session, buffer);
-    let mut nav_events = page::events::FrameNavigated::subscribe(&session, buffer);
+        // Subscribe to page events (session-filtered)
+        let buffer = EventBuffer::Unbounded;
+        let mut load_events = page::events::LoadEventFired::subscribe(&session, buffer);
+        let mut nav_events = page::events::FrameNavigated::subscribe(&session, buffer);
 
-    // Navigate to first page
-    println!("Navigating to https://example.com");
-    page::methods::Navigate::new("https://example.com")
-        .send(&session)
-        .await?;
+        // Navigate to first page
+        println!("Navigating to https://example.com");
+        page::methods::Navigate::new("https://example.com")
+            .send(&session)
+            .await?;
 
-    // Listen to events with a short timeout, then navigate again
-    println!("Listening to events...");
-    let mut event_count = 0;
-    let mut navigated_second = false;
-    let timeout = tokio::time::sleep(tokio::time::Duration::from_secs(5));
-    tokio::pin!(timeout);
+        // Listen to events with a short timeout, then navigate again
+        println!("Listening to events...");
+        let mut event_count = 0;
+        let mut navigated_second = false;
+        let timeout = tokio::time::sleep(tokio::time::Duration::from_secs(5));
+        tokio::pin!(timeout);
 
-    loop {
-        tokio::select! {
-            Some(event) = load_events.next() => {
-                let event = event?;
-                event_count += 1;
-                println!("[{}] Page loaded at: {}", event_count, event.timestamp);
+        loop {
+            tokio::select! {
+                event = load_events.next() => {
+                    let event = event.ok_or_else(|| io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "Page.loadEventFired stream closed",
+                    ))??;
+                    event_count += 1;
+                    println!("[{}] Page loaded at: {}", event_count, event.timestamp);
 
-                // After first load, navigate to a second page
-                if !navigated_second {
-                    navigated_second = true;
-                    println!("Navigating to https://rust-lang.org");
-                    page::methods::Navigate::new("https://rust-lang.org")
-                        .send(&session)
-                        .await?;
+                    // After first load, navigate to a second page
+                    if !navigated_second {
+                        navigated_second = true;
+                        println!("Navigating to https://rust-lang.org");
+                        page::methods::Navigate::new("https://rust-lang.org")
+                            .send(&session)
+                            .await?;
+                    }
+                }
+                event = nav_events.next() => {
+                    let event = event.ok_or_else(|| io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "Page.frameNavigated stream closed",
+                    ))??;
+                    event_count += 1;
+                    println!("[{}] Frame navigated: {:?}", event_count, event.frame.url);
+                }
+                _ = &mut timeout => {
+                    println!("Timeout reached after {} events", event_count);
+                    break;
                 }
             }
-            Some(event) = nav_events.next() => {
-                let event = event?;
-                event_count += 1;
-                println!("[{}] Frame navigated: {:?}", event_count, event.frame.url);
-            }
-            _ = &mut timeout => {
-                println!("Timeout reached after {} events", event_count);
-                break;
-            }
         }
-    }
 
-    Ok(())
+        Ok(())
+    }
+    .await;
+
+    support::finish(&cdp, target_id, operation).await
 }

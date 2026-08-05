@@ -11,7 +11,7 @@ at commit [`f8bae521a2574e3e414b4268d2b9be2b2a633ecf`](https://github.com/Chrome
 | `js_protocol.json` | `5a54a335617a0ff088c22f8d7a39ee7616ebdba3eb982ebf4e6b1869239e60f5` |
 
 Normal generation reads these files without network access. To refresh the
-snapshot, update the immutable revision in `cdpkit_codegen/src/fetch.rs`, run
+snapshot, update the immutable revision in `cdpkit_codegen/src/snapshot.rs`, run
 `cargo run -p cdpkit_codegen -- --update`, regenerate `protocol.rs`, and update
 the revision and hashes in this file and `SHA256SUMS` in the same change.
 `.gitattributes` keeps both snapshots and generated Rust on LF so the recorded

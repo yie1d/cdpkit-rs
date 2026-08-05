@@ -10,7 +10,14 @@ pub enum CdpError {
     Serialization(#[from] serde_json::Error),
 
     #[error("Protocol error {code}: {message}")]
-    Protocol { code: i64, message: String },
+    Protocol {
+        code: i64,
+        message: String,
+        data: Option<serde_json::Value>,
+    },
+
+    #[error("Invalid CDP protocol message: {0}")]
+    InvalidProtocolMessage(String),
 
     #[error("Connection closed")]
     ConnectionClosed,
@@ -58,6 +65,7 @@ impl CdpError {
         Self::Protocol {
             code,
             message: message.into(),
+            data: None,
         }
     }
 
@@ -91,13 +99,24 @@ impl CdpError {
 
     /// Check if this is a protocol error
     pub fn is_protocol_error(&self) -> bool {
-        matches!(self, Self::Protocol { .. })
+        matches!(
+            self,
+            Self::Protocol { .. } | Self::InvalidProtocolMessage(_)
+        )
     }
 
     /// Get the error code if this is a protocol error
     pub fn error_code(&self) -> Option<i64> {
         match self {
             Self::Protocol { code, .. } => Some(*code),
+            _ => None,
+        }
+    }
+
+    /// Get the optional upstream data attached to a CDP protocol error.
+    pub fn error_data(&self) -> Option<&serde_json::Value> {
+        match self {
+            Self::Protocol { data, .. } => data.as_ref(),
             _ => None,
         }
     }

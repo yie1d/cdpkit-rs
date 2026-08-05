@@ -1,4 +1,5 @@
 // Auto-generated from Chrome DevTools Protocol
+// Protocol revision: f8bae521a2574e3e414b4268d2b9be2b2a633ecf
 // DO NOT EDIT MANUALLY  OvO
 
 #![allow(dead_code, unused_imports, clippy::all)]
@@ -8,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 /// CDP Protocol version (major.minor)
 pub const CDP_VERSION: &str = "1.3";
+
+/// Immutable upstream devtools-protocol commit used for generation.
+pub const CDP_PROTOCOL_REVISION: &str = "f8bae521a2574e3e414b4268d2b9be2b2a633ecf";
 
 /// **EXPERIMENTAL**: This domain is experimental and may change or be removed.
 /// Dependencies: `DOM`.

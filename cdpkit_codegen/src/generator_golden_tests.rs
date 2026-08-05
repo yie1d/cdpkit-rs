@@ -47,15 +47,27 @@ fn complete_golden_rejects_duplicated_output() {
 #[test]
 fn generated_header_is_static_without_wall_clock_metadata() {
     let output = generated_output();
-    let header = output.lines().take(2).collect::<Vec<_>>();
+    let header = output.lines().take(3).collect::<Vec<_>>();
 
     assert_eq!(
         header,
         [
             "// Auto-generated from Chrome DevTools Protocol",
+            "// Protocol revision: f8bae521a2574e3e414b4268d2b9be2b2a633ecf",
             "// DO NOT EDIT MANUALLY  OvO",
         ]
     );
+}
+
+#[test]
+fn generated_output_identifies_the_pinned_protocol_revision() {
+    let output = generated_output();
+    assert!(output.contains(
+        "pub const CDP_PROTOCOL_REVISION: &str = \"f8bae521a2574e3e414b4268d2b9be2b2a633ecf\";"
+    ));
+    assert!(output
+        .lines()
+        .any(|line| { line == "// Protocol revision: f8bae521a2574e3e414b4268d2b9be2b2a633ecf" }));
 }
 
 #[test]

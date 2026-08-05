@@ -57,6 +57,7 @@ version = "0.6.0"
 dependencies = [
  "base64",
  "futures",
+ "httparse",
  "serde",
  "serde_json",
  "thiserror",

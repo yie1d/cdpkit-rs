@@ -16,11 +16,21 @@
   `cdpkit::service_worker`.
 - Received and shared protocol enums preserve unknown wire values through
   `UnknownValue(String)`; input-only enums remain closed.
+- Direct WebSocket connections support `ws://` only. `wss://` is rejected
+  explicitly before network I/O because this crate does not include TLS.
+- `CDP::set_command_timeout` now returns `Result<(), CdpError>` and rejects
+  durations that cannot be represented as a runtime deadline.
 
 ### Fixed
 
 - Include both MIT and Apache-2.0 license texts in the published crate.
 - Pin protocol snapshot downloads to the documented upstream revision.
+- Expose the immutable upstream snapshot as `CDP_PROTOCOL_REVISION` in the
+  published crate and generated source header.
+- Parse discovery response heads with `httparse`, require one unambiguous
+  `Content-Length`, and reject transfer encoding or malformed status lines.
+- Preserve optional CDP error `data`, fail pending commands immediately on
+  malformed protocol JSON, and retain command timeout `Duration` exactly.
 - Shut down the connection when its final handle is dropped, remove cancelled
   pending commands safely, and unregister dropped event listeners immediately.
 - Normalize repairable generated Rust identifiers and reject post-normalization
@@ -46,7 +56,7 @@
 
 ### Breaking Changes
 
-- `CDP::connect(...)` and `CDP::connect_with_timeout(...)` now accept only `host:port` or `http://host:port` discovery inputs and always request `/json/version`. Direct `ws://` / `wss://` URLs must use `CDP::connect_ws(...)` or `CDP::connect_ws_with_timeout(...)`.
+- `CDP::connect(...)` and `CDP::connect_with_timeout(...)` now accept only `host:port` or `http://host:port` discovery inputs and always request `/json/version`. Direct `ws://` URLs must use `CDP::connect_ws(...)` or `CDP::connect_ws_with_timeout(...)`.
 - `Target.attachToTarget` / `Target.setAutoAttach` reject `.with_flatten(false)` with `CdpError::UnsupportedConfiguration(...)`; cdpkit supports flattened sessions only.
 - Downstream browserkit must update its cdpkit dependency and migrate direct WebSocket calls to `connect_ws` / `connect_ws_with_timeout` before adopting 0.5.0. This release does not update browserkit automatically.
 

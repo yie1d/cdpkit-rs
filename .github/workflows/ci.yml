@@ -76,6 +76,70 @@ jobs:
           grep -Fxq LICENSE-APACHE package-files.txt
           grep -Fxq LICENSE-MIT package-files.txt
 
+  windows:
+    name: Windows Contract and Package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          persist-credentials: false
+
+      - name: Verify checked-out commit
+        if: ${{ inputs.expected_commit != '' }}
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:EXPECTED_COMMIT) {
+            throw "checked-out commit does not match expected_commit"
+          }
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
+        with:
+          components: rustfmt
+
+      - name: Install pinned generator rustfmt
+        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master
+        with:
+          toolchain: 1.75.0
+          components: rustfmt
+
+      - name: Cache
+        uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2
+
+      - name: Verify formatting and tests
+        shell: pwsh
+        run: |
+          cargo +1.75.0 fmt --all --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable test --workspace --all-targets --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify generated protocol is stable
+        shell: pwsh
+        run: |
+          Push-Location cdpkit_codegen/protocol
+          Get-Content SHA256SUMS | ForEach-Object {
+            $expected, $file = $_ -split '  ', 2
+            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) { throw "SHA-256 mismatch for $file" }
+          }
+          Pop-Location
+          cargo +stable run -p cdpkit_codegen --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff --exit-code -- cdpkit/src/protocol.rs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify package contents
+        shell: pwsh
+        run: |
+          $files = cargo +stable package -p cdpkit --list --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($files -notcontains 'LICENSE-APACHE') { throw 'missing LICENSE-APACHE' }
+          if ($files -notcontains 'LICENSE-MIT') { throw 'missing LICENSE-MIT' }
+
   msrv:
     name: MSRV Rust 1.75
     runs-on: ubuntu-latest

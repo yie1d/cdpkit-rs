@@ -5,6 +5,7 @@ mod ident;
 mod output;
 mod parser;
 mod semantic;
+mod snapshot;
 mod update;
 
 pub use error::{GeneratorError, UpdateError};

@@ -71,4 +71,4 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 - 连接的是用户默认的 BrowserContext——cookie、登录态、扩展全部共享。
 - `Target::createTarget` 不传 `browserContextId` 时，会在用户可见的浏览器窗口中打开新标签页。
 - DevTools 前端本身也是一个 CDP client，多个 client 可以同时连接同一个浏览器，没有排他锁。
-- 完整的 `ws://` / `wss://` URL 应使用 `CDP::connect_ws_with_timeout`，并通过超时避免 `DevToolsActivePort` 过期时握手无限等待；`CDP::connect_with_timeout` 只接受 discovery authority。
+- 完整的 `ws://` URL 应使用 `CDP::connect_ws_with_timeout`，并通过超时避免 `DevToolsActivePort` 过期时握手无限等待；不支持 `wss://`，`CDP::connect_with_timeout` 只接受 discovery authority。
