@@ -38,6 +38,12 @@ jobs:
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
 
+      - name: Install pinned rustfmt
+        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master
+        with:
+          toolchain: 1.75.0
+          components: rustfmt
+
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
@@ -47,26 +53,26 @@ jobs:
         uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2
 
       - name: cargo fmt --check
-        run: cargo fmt --all --check
+        run: cargo +1.75.0 fmt --all --check
 
       - name: cargo build
-        run: cargo build --workspace --locked
+        run: cargo +stable build --workspace --locked
 
       - name: cargo test
-        run: cargo test --workspace --locked
+        run: cargo +stable test --workspace --locked
 
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
 
       - name: cargo build --examples
-        run: cargo build --workspace --examples --locked
+        run: cargo +stable build --workspace --examples --locked
 
       - name: cargo publish --dry-run
-        run: cargo publish -p cdpkit --dry-run --locked
+        run: cargo +stable publish -p cdpkit --dry-run --locked
 
       - name: Verify packaged license files
         run: |
-          cargo package -p cdpkit --list --locked > package-files.txt
+          cargo +stable package -p cdpkit --list --locked > package-files.txt
           grep -Fxq LICENSE-APACHE package-files.txt
           grep -Fxq LICENSE-MIT package-files.txt
 
@@ -89,6 +95,7 @@ jobs:
         uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master
         with:
           toolchain: 1.75.0
+          components: rustfmt
 
       - name: Cache
         uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2
@@ -122,15 +129,53 @@ jobs:
         with:
           components: rustfmt
 
+      - name: Install pinned generator rustfmt
+        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master
+        with:
+          toolchain: 1.75.0
+          components: rustfmt
+
       - name: Cache
         uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2
 
       - name: Verify generated protocol is stable
         run: |
-          cargo run -p cdpkit_codegen --locked
+          (cd cdpkit_codegen/protocol && sha256sum -c SHA256SUMS)
+          cargo +stable run -p cdpkit_codegen --locked
           git diff --exit-code -- cdpkit/src/protocol.rs
           first_hash="$(sha256sum cdpkit/src/protocol.rs | cut -d' ' -f1)"
-          cargo run -p cdpkit_codegen --locked
+          cargo +stable run -p cdpkit_codegen --locked
           second_hash="$(sha256sum cdpkit/src/protocol.rs | cut -d' ' -f1)"
           test "$first_hash" = "$second_hash"
           git diff --exit-code -- cdpkit/src/protocol.rs
+
+  mixed-toolchain-target:
+    name: Stable MSRV Stable Shared Target
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TARGET_DIR: target/mixed-toolchain
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          persist-credentials: false
+
+      - name: Verify checked-out commit
+        if: ${{ inputs.expected_commit != '' }}
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+
+      - name: Install Rust 1.75.0
+        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master
+        with:
+          toolchain: 1.75.0
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
+
+      - name: Check stable then MSRV then stable
+        run: |
+          cargo +stable check --workspace --all-targets --locked
+          cargo +1.75.0 check --workspace --all-targets --locked
+          cargo +stable check --workspace --all-targets --locked

@@ -13,3 +13,5 @@ reqwest = { workspace = true }
 heck = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
+tempfile = "=3.27.0"
+fs2 = "=0.4.3"

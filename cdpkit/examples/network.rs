@@ -1,5 +1,5 @@
 // Network monitoring example: Monitor network requests and responses
-use cdpkit::{network, page, target, CDP};
+use cdpkit::{network, page, target, EventBuffer, CDP};
 use futures::StreamExt;
 
 #[tokio::main]
@@ -23,9 +23,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     network::methods::Enable::new().send(&session).await?;
 
     // Subscribe to network events (session-filtered)
-    let mut request_events = network::events::RequestWillBeSent::subscribe(&session);
-    let mut response_events = network::events::ResponseReceived::subscribe(&session);
-    let mut load_events = page::events::LoadEventFired::subscribe(&session);
+    let buffer = EventBuffer::Unbounded;
+    let mut request_events = network::events::RequestWillBeSent::subscribe(&session, buffer);
+    let mut response_events = network::events::ResponseReceived::subscribe(&session, buffer);
+    let mut load_events = page::events::LoadEventFired::subscribe(&session, buffer);
 
     // Navigate
     println!("Navigating to https://example.com");
@@ -40,6 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     loop {
         tokio::select! {
             Some(event) = request_events.next() => {
+                let event = event?;
                 request_count += 1;
                 println!("[Request #{}] {} {}",
                     request_count,
@@ -48,6 +50,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
             }
             Some(event) = response_events.next() => {
+                let event = event?;
                 response_count += 1;
                 println!("[Response #{}] {} - Status: {}",
                     response_count,
@@ -55,7 +58,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     event.response.status
                 );
             }
-            Some(_) = load_events.next() => {
+            Some(event) = load_events.next() => {
+                event?;
                 println!("\nPage loaded!");
                 println!("Total requests: {}", request_count);
                 println!("Total responses: {}", response_count);

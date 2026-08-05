@@ -1,38 +1,71 @@
-use crate::{EventOverflowStrategy, EventStreamPolicy, EventStreamStats};
+use crate::EventBuffer;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock, Weak};
 use tokio::sync::mpsc::{self, Receiver, Sender, UnboundedReceiver, UnboundedSender};
+use tracing::warn;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ListenerId(u64);
+
+pub(crate) struct ListenerRegistration {
+    event_name: String,
+    id: ListenerId,
+    listeners: Weak<RwLock<EventListeners>>,
+}
+
+impl Drop for ListenerRegistration {
+    fn drop(&mut self) {
+        if let Some(listeners) = self.listeners.upgrade() {
+            listeners
+                .write()
+                .unwrap_or_else(|error| {
+                    warn!("EventListeners RwLock was poisoned, recovering");
+                    error.into_inner()
+                })
+                .remove(&self.event_name, self.id);
+        }
+    }
+}
 
 pub(crate) enum EventReceiver {
     Unbounded(UnboundedReceiver<Arc<Value>>),
     Bounded {
         receiver: Receiver<Arc<Value>>,
-        overflow: Arc<OverflowState>,
+        overflowed: Arc<AtomicBool>,
         capacity: usize,
     },
 }
 
-pub(crate) struct OverflowState {
-    stats: EventStreamStats,
-    close_stream: AtomicBool,
-}
-
-impl OverflowState {
-    fn new() -> Self {
-        Self {
-            stats: EventStreamStats::default(),
-            close_stream: AtomicBool::new(false),
+impl EventReceiver {
+    pub(crate) async fn recv(&mut self) -> Option<Arc<Value>> {
+        match self {
+            Self::Unbounded(receiver) => receiver.recv().await,
+            Self::Bounded { receiver, .. } => receiver.recv().await,
         }
     }
 
-    pub(crate) fn stats(&self) -> EventStreamStats {
-        self.stats.clone()
+    pub(crate) fn overflowed(&self) -> bool {
+        match self {
+            Self::Unbounded(_) => false,
+            Self::Bounded { overflowed, .. } => overflowed.load(Ordering::Acquire),
+        }
     }
 
-    pub(crate) fn closed_by_overflow(&self) -> bool {
-        self.close_stream.load(Ordering::Acquire)
+    pub(crate) fn capacity(&self) -> Option<usize> {
+        match self {
+            Self::Unbounded(_) => None,
+            Self::Bounded { capacity, .. } => Some(*capacity),
+        }
+    }
+
+    #[cfg(test)]
+    fn try_recv(&mut self) -> Result<Arc<Value>, mpsc::error::TryRecvError> {
+        match self {
+            Self::Unbounded(receiver) => receiver.try_recv(),
+            Self::Bounded { receiver, .. } => receiver.try_recv(),
+        }
     }
 }
 
@@ -40,50 +73,81 @@ enum ListenerSender {
     Unbounded(UnboundedSender<Arc<Value>>),
     Bounded {
         sender: Sender<Arc<Value>>,
-        overflow: EventOverflowStrategy,
-        state: Arc<OverflowState>,
+        overflowed: Arc<AtomicBool>,
     },
 }
 
 struct Listener {
+    id: ListenerId,
     session_id: Option<String>,
     sender: ListenerSender,
 }
 
 pub(crate) struct EventListeners {
     listeners: HashMap<String, Vec<Listener>>,
+    next_id: u64,
 }
 
 impl EventListeners {
     pub fn new() -> Self {
         Self {
             listeners: HashMap::new(),
+            next_id: 1,
         }
     }
 
-    pub fn add_listener(
+    pub(crate) fn register(
+        listeners: &Arc<RwLock<Self>>,
+        event_name: &str,
+        session_id: Option<String>,
+        buffer: EventBuffer,
+    ) -> (EventReceiver, ListenerRegistration) {
+        let (receiver, id) = listeners
+            .write()
+            .unwrap_or_else(|error| {
+                warn!("EventListeners RwLock was poisoned, recovering");
+                error.into_inner()
+            })
+            .add_listener(event_name, session_id, buffer);
+        let registration = ListenerRegistration {
+            event_name: event_name.to_string(),
+            id,
+            listeners: Arc::downgrade(listeners),
+        };
+
+        (receiver, registration)
+    }
+
+    fn add_listener(
         &mut self,
         event_name: &str,
         session_id: Option<String>,
-        policy: EventStreamPolicy,
-    ) -> EventReceiver {
-        let (sender, receiver) = match policy {
-            EventStreamPolicy::Unbounded => {
-                let (tx, rx) = mpsc::unbounded_channel();
-                (ListenerSender::Unbounded(tx), EventReceiver::Unbounded(rx))
+        buffer: EventBuffer,
+    ) -> (EventReceiver, ListenerId) {
+        let id = ListenerId(self.next_id);
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .expect("event listener ID space exhausted");
+        let (sender, receiver) = match buffer {
+            EventBuffer::Unbounded => {
+                let (sender, receiver) = mpsc::unbounded_channel();
+                (
+                    ListenerSender::Unbounded(sender),
+                    EventReceiver::Unbounded(receiver),
+                )
             }
-            EventStreamPolicy::Bounded { capacity, overflow } => {
-                let (tx, rx) = mpsc::channel(capacity.get());
-                let state = Arc::new(OverflowState::new());
+            EventBuffer::Bounded(capacity) => {
+                let (sender, receiver) = mpsc::channel(capacity.get());
+                let overflowed = Arc::new(AtomicBool::new(false));
                 (
                     ListenerSender::Bounded {
-                        sender: tx,
-                        overflow,
-                        state: Arc::clone(&state),
+                        sender,
+                        overflowed: Arc::clone(&overflowed),
                     },
                     EventReceiver::Bounded {
-                        receiver: rx,
-                        overflow: state,
+                        receiver,
+                        overflowed,
                         capacity: capacity.get(),
                     },
                 )
@@ -93,13 +157,17 @@ impl EventListeners {
         self.listeners
             .entry(event_name.to_string())
             .or_default()
-            .push(Listener { session_id, sender });
+            .push(Listener {
+                id,
+                session_id,
+                sender,
+            });
 
-        receiver
+        (receiver, id)
     }
 
     pub fn dispatch(&mut self, event_name: &str, session_id: Option<&str>, event: Arc<Value>) {
-        if let Some(listeners) = self.listeners.get_mut(event_name) {
+        let remove_event = if let Some(listeners) = self.listeners.get_mut(event_name) {
             listeners.retain(|listener| {
                 let matches = match (&listener.session_id, session_id) {
                     (None, _) => true,
@@ -111,129 +179,134 @@ impl EventListeners {
                     return true;
                 }
 
-                // UnboundedSender::send only fails when the receiver is dropped
                 match &listener.sender {
                     ListenerSender::Unbounded(sender) => sender.send(event.clone()).is_ok(),
-                    ListenerSender::Bounded {
-                        sender,
-                        overflow,
-                        state,
-                    } => match sender.try_send(event.clone()) {
-                        Ok(()) => true,
-                        Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
-                            state.stats.record_drop();
-                            if matches!(overflow, EventOverflowStrategy::DropNewest) {
-                                true
-                            } else {
-                                state.close_stream.store(true, Ordering::Release);
+                    ListenerSender::Bounded { sender, overflowed } => {
+                        match sender.try_send(event.clone()) {
+                            Ok(()) => true,
+                            Err(mpsc::error::TrySendError::Full(_)) => {
+                                overflowed.store(true, Ordering::Release);
                                 false
                             }
+                            Err(mpsc::error::TrySendError::Closed(_)) => false,
                         }
-                        Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => false,
-                    },
+                    }
                 }
             });
+            listeners.is_empty()
+        } else {
+            false
+        };
+
+        if remove_event {
+            self.listeners.remove(event_name);
+        }
+    }
+
+    fn remove(&mut self, event_name: &str, id: ListenerId) {
+        let remove_event = if let Some(listeners) = self.listeners.get_mut(event_name) {
+            listeners.retain(|listener| listener.id != id);
+            listeners.is_empty()
+        } else {
+            false
+        };
+
+        if remove_event {
+            self.listeners.remove(event_name);
         }
     }
 
     pub fn clear(&mut self) {
         self.listeners.clear();
     }
+
+    #[cfg(test)]
+    pub(crate) fn listener_count(&self, event_name: &str) -> usize {
+        self.listeners.get(event_name).map_or(0, Vec::len)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contains_event(&self, event_name: &str) -> bool {
+        self.listeners.contains_key(event_name)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::EventBuffer;
     use serde_json::json;
     use std::num::NonZeroUsize;
-    use tokio::sync::mpsc;
+
+    #[test]
+    fn event_buffer_defaults_to_unbounded() {
+        assert_eq!(EventBuffer::default(), EventBuffer::Unbounded);
+    }
+
+    #[test]
+    fn unbounded_listener_retains_burst() {
+        let mut listeners = EventListeners::new();
+        let (mut receiver, _) = listeners.add_listener("Test.event", None, EventBuffer::Unbounded);
+
+        for value in 0..1024 {
+            listeners.dispatch("Test.event", None, Arc::new(json!(value)));
+        }
+
+        for value in 0..1024 {
+            assert_eq!(*receiver.try_recv().unwrap(), json!(value));
+        }
+        assert!(listeners.contains_event("Test.event"));
+    }
+
+    #[test]
+    fn bounded_overflow_isolated_from_unbounded_listener() {
+        let mut listeners = EventListeners::new();
+        let (mut bounded, _) = listeners.add_listener(
+            "Test.event",
+            None,
+            EventBuffer::Bounded(NonZeroUsize::new(1).unwrap()),
+        );
+        let (mut unbounded, _) = listeners.add_listener("Test.event", None, EventBuffer::Unbounded);
+
+        listeners.dispatch("Test.event", None, Arc::new(json!(1)));
+        listeners.dispatch("Test.event", None, Arc::new(json!(2)));
+
+        assert_eq!(*bounded.try_recv().unwrap(), json!(1));
+        assert!(bounded.overflowed());
+        assert_eq!(*unbounded.try_recv().unwrap(), json!(1));
+        assert_eq!(*unbounded.try_recv().unwrap(), json!(2));
+        assert_eq!(listeners.listener_count("Test.event"), 1);
+    }
+
+    fn bounded(capacity: usize) -> EventBuffer {
+        EventBuffer::Bounded(NonZeroUsize::new(capacity).unwrap())
+    }
 
     #[test]
     fn dispatch_to_multiple_listeners() {
         let mut listeners = EventListeners::new();
-        let (tx1, mut rx1) = mpsc::unbounded_channel();
-        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        let (mut first, _) = listeners.add_listener("Test.event", None, bounded(2));
+        let (mut second, _) = listeners.add_listener("Test.event", None, bounded(2));
 
-        listeners
-            .listeners
-            .entry("Test.event".into())
-            .or_default()
-            .push(Listener {
-                session_id: None,
-                sender: ListenerSender::Unbounded(tx1),
-            });
-        listeners
-            .listeners
-            .entry("Test.event".into())
-            .or_default()
-            .push(Listener {
-                session_id: None,
-                sender: ListenerSender::Unbounded(tx2),
-            });
+        listeners.dispatch("Test.event", None, Arc::new(json!({"key": "value"})));
 
-        let event = Arc::new(json!({"key": "value"}));
-        listeners.dispatch("Test.event", None, event.clone());
-
-        assert_eq!(*rx1.try_recv().unwrap(), json!({"key": "value"}));
-        assert_eq!(*rx2.try_recv().unwrap(), json!({"key": "value"}));
+        assert_eq!(*first.try_recv().unwrap(), json!({"key": "value"}));
+        assert_eq!(*second.try_recv().unwrap(), json!({"key": "value"}));
     }
 
     #[test]
     fn closed_listener_removed() {
         let mut listeners = EventListeners::new();
-        let (tx1, mut rx1) = mpsc::unbounded_channel();
-        let (tx2, rx2_dropped) = mpsc::unbounded_channel::<Arc<Value>>();
+        let (mut active, _) = listeners.add_listener("Test.event", None, bounded(2));
+        let (closed, _) = listeners.add_listener("Test.event", None, bounded(2));
+        drop(closed);
 
-        listeners
-            .listeners
-            .entry("Test.event".into())
-            .or_default()
-            .push(Listener {
-                session_id: None,
-                sender: ListenerSender::Unbounded(tx1),
-            });
-        listeners
-            .listeners
-            .entry("Test.event".into())
-            .or_default()
-            .push(Listener {
-                session_id: None,
-                sender: ListenerSender::Unbounded(tx2),
-            });
+        listeners.dispatch("Test.event", None, Arc::new(json!({"data": 1})));
+        listeners.dispatch("Test.event", None, Arc::new(json!({"data": 2})));
 
-        drop(rx2_dropped);
-
-        let event = Arc::new(json!({"data": 1}));
-        listeners.dispatch("Test.event", None, event);
-
-        assert_eq!(*rx1.try_recv().unwrap(), json!({"data": 1}));
-
-        let event2 = Arc::new(json!({"data": 2}));
-        listeners.dispatch("Test.event", None, event2);
-        assert_eq!(*rx1.try_recv().unwrap(), json!({"data": 2}));
-    }
-
-    #[test]
-    fn unbounded_channel_buffers_all_events() {
-        let mut listeners = EventListeners::new();
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        listeners
-            .listeners
-            .entry("Test.event".into())
-            .or_default()
-            .push(Listener {
-                session_id: None,
-                sender: ListenerSender::Unbounded(tx),
-            });
-
-        // Unbounded channel never drops events
-        for i in 0..100 {
-            listeners.dispatch("Test.event", None, Arc::new(json!(i)));
-        }
-
-        for i in 0..100 {
-            assert_eq!(*rx.try_recv().unwrap(), json!(i));
-        }
+        assert_eq!(*active.try_recv().unwrap(), json!({"data": 1}));
+        assert_eq!(*active.try_recv().unwrap(), json!({"data": 2}));
+        assert_eq!(listeners.listener_count("Test.event"), 1);
     }
 
     #[test]
@@ -245,118 +318,148 @@ mod tests {
     #[test]
     fn session_filter_only_matching() {
         let mut listeners = EventListeners::new();
-        let (tx1, mut rx1) = mpsc::unbounded_channel();
-        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        let (mut first, _) =
+            listeners.add_listener("Test.event", Some("session-A".into()), bounded(2));
+        let (mut second, _) =
+            listeners.add_listener("Test.event", Some("session-B".into()), bounded(2));
 
-        listeners
-            .listeners
-            .entry("Test.event".into())
-            .or_default()
-            .push(Listener {
-                session_id: Some("session-A".into()),
-                sender: ListenerSender::Unbounded(tx1),
-            });
-        listeners
-            .listeners
-            .entry("Test.event".into())
-            .or_default()
-            .push(Listener {
-                session_id: Some("session-B".into()),
-                sender: ListenerSender::Unbounded(tx2),
-            });
+        listeners.dispatch(
+            "Test.event",
+            Some("session-A"),
+            Arc::new(json!({"target": "A"})),
+        );
 
-        listeners.dispatch("Test.event", Some("session-A"), Arc::new(json!({"a": 1})));
-
-        assert_eq!(*rx1.try_recv().unwrap(), json!({"a": 1}));
-        assert!(rx2.try_recv().is_err());
+        assert_eq!(*first.try_recv().unwrap(), json!({"target": "A"}));
+        assert!(second.try_recv().is_err());
     }
 
     #[test]
     fn none_session_listener_receives_all() {
         let mut listeners = EventListeners::new();
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (mut receiver, _) = listeners.add_listener("Test.event", None, bounded(2));
 
-        listeners
-            .listeners
-            .entry("Test.event".into())
-            .or_default()
-            .push(Listener {
-                session_id: None,
-                sender: ListenerSender::Unbounded(tx),
-            });
-
-        listeners.dispatch("Test.event", Some("any-session"), Arc::new(json!(1)));
-        listeners.dispatch("Test.event", None, Arc::new(json!(2)));
-
-        assert_eq!(*rx.try_recv().unwrap(), json!(1));
-        assert_eq!(*rx.try_recv().unwrap(), json!(2));
-    }
-
-    #[test]
-    fn bounded_drop_newest_keeps_listener_registered() {
-        let mut listeners = EventListeners::new();
-        let receiver = listeners.add_listener(
+        listeners.dispatch(
             "Test.event",
-            None,
-            EventStreamPolicy::Bounded {
-                capacity: NonZeroUsize::new(1).unwrap(),
-                overflow: EventOverflowStrategy::DropNewest,
-            },
+            Some("any-session"),
+            Arc::new(json!({"value": 1})),
         );
 
-        let (mut rx, overflow) = match receiver {
-            EventReceiver::Bounded {
-                receiver,
-                overflow,
-                capacity: 1,
-            } => (receiver, overflow),
-            EventReceiver::Bounded { capacity, .. } => {
-                panic!("expected capacity 1, got {capacity}")
-            }
-            EventReceiver::Unbounded(_) => panic!("expected bounded receiver"),
-        };
-
-        listeners.dispatch("Test.event", None, Arc::new(json!(1)));
-        listeners.dispatch("Test.event", None, Arc::new(json!(2)));
-        listeners.dispatch("Test.event", None, Arc::new(json!(3)));
-
-        assert_eq!(*rx.try_recv().unwrap(), json!(1));
-        assert!(rx.try_recv().is_err());
-        assert_eq!(overflow.stats().dropped_events(), 2);
-        assert!(!overflow.closed_by_overflow());
-        assert_eq!(listeners.listeners["Test.event"].len(), 1);
+        assert_eq!(*receiver.try_recv().unwrap(), json!({"value": 1}));
     }
 
     #[test]
     fn bounded_close_stream_removes_listener_on_overflow() {
         let mut listeners = EventListeners::new();
-        let receiver = listeners.add_listener(
-            "Test.event",
-            None,
-            EventStreamPolicy::Bounded {
-                capacity: NonZeroUsize::new(1).unwrap(),
-                overflow: EventOverflowStrategy::CloseStream,
-            },
-        );
-
-        let (mut rx, overflow) = match receiver {
-            EventReceiver::Bounded {
-                receiver,
-                overflow,
-                capacity: 1,
-            } => (receiver, overflow),
-            EventReceiver::Bounded { capacity, .. } => {
-                panic!("expected capacity 1, got {capacity}")
-            }
-            EventReceiver::Unbounded(_) => panic!("expected bounded receiver"),
-        };
-
+        let (mut receiver, _) = listeners.add_listener("Test.event", None, bounded(1));
         listeners.dispatch("Test.event", None, Arc::new(json!(1)));
         listeners.dispatch("Test.event", None, Arc::new(json!(2)));
 
-        assert_eq!(*rx.try_recv().unwrap(), json!(1));
-        assert_eq!(overflow.stats().dropped_events(), 1);
-        assert!(overflow.closed_by_overflow());
-        assert!(listeners.listeners["Test.event"].is_empty());
+        assert_eq!(*receiver.try_recv().unwrap(), json!(1));
+        assert!(receiver.overflowed());
+        assert!(!listeners.contains_event("Test.event"));
+    }
+
+    #[test]
+    fn unregister_same_event_registrations_are_removed_individually() {
+        let listeners = Arc::new(RwLock::new(EventListeners::new()));
+        let (_first_receiver, first) =
+            EventListeners::register(&listeners, "Test.event", None, bounded(1));
+        let (_second_receiver, second) =
+            EventListeners::register(&listeners, "Test.event", None, bounded(1));
+
+        drop(first);
+        assert_eq!(
+            listeners
+                .read()
+                .unwrap_or_else(|error| error.into_inner())
+                .listener_count("Test.event"),
+            1
+        );
+
+        drop(second);
+        assert!(!listeners
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains_event("Test.event"));
+    }
+
+    #[test]
+    fn unregister_dropped_last_registration_removes_event_key() {
+        let listeners = Arc::new(RwLock::new(EventListeners::new()));
+        let (_receiver, registration) =
+            EventListeners::register(&listeners, "Test.event", None, bounded(1));
+
+        drop(registration);
+
+        assert!(!listeners
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains_event("Test.event"));
+    }
+
+    #[test]
+    fn unregister_session_listener_does_not_remove_another_session() {
+        let listeners = Arc::new(RwLock::new(EventListeners::new()));
+        let (_first_receiver, first) = EventListeners::register(
+            &listeners,
+            "Test.event",
+            Some("session-A".into()),
+            bounded(1),
+        );
+        let (_second_receiver, _second) = EventListeners::register(
+            &listeners,
+            "Test.event",
+            Some("session-B".into()),
+            bounded(1),
+        );
+
+        drop(first);
+
+        let listeners = listeners.read().unwrap_or_else(|error| error.into_inner());
+        let remaining = &listeners.listeners["Test.event"];
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].session_id.as_deref(), Some("session-B"));
+    }
+
+    #[test]
+    fn unregister_after_overflow_is_idempotent() {
+        let listeners = Arc::new(RwLock::new(EventListeners::new()));
+        let (_receiver, registration) =
+            EventListeners::register(&listeners, "Test.event", None, bounded(1));
+
+        {
+            let mut listeners = listeners.write().unwrap_or_else(|error| error.into_inner());
+            listeners.dispatch("Test.event", None, Arc::new(json!(1)));
+            listeners.dispatch("Test.event", None, Arc::new(json!(2)));
+            assert!(!listeners.contains_event("Test.event"));
+        }
+
+        drop(registration);
+        assert!(!listeners
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains_event("Test.event"));
+    }
+
+    #[test]
+    fn unregister_after_connection_clear_is_idempotent() {
+        let listeners = Arc::new(RwLock::new(EventListeners::new()));
+        let (_receiver, registration) =
+            EventListeners::register(&listeners, "Test.event", None, bounded(1));
+
+        listeners
+            .write()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
+        drop(registration);
+        listeners
+            .write()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
+
+        assert!(!listeners
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains_event("Test.event"));
     }
 }

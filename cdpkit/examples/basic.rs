@@ -1,5 +1,5 @@
 // Basic example: Connect to Chrome and navigate to a page
-use cdpkit::{page, target, CDP};
+use cdpkit::{page, target, EventBuffer, CDP};
 use futures::StreamExt;
 use std::time::Duration;
 
@@ -31,7 +31,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     page::methods::Enable::new().send(&session).await?;
 
     // Subscribe to events BEFORE triggering the action that produces them
-    let mut events = page::events::LoadEventFired::subscribe(&session);
+    let buffer = EventBuffer::Unbounded;
+    let mut events = page::events::LoadEventFired::subscribe(&session, buffer);
 
     // Navigate to a page
     println!("Navigating to https://example.com");
@@ -40,7 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
 
     // Wait for page load
-    if let Some(event) = events.next().await {
+    if let Some(event) = events.next().await.transpose()? {
         println!("Page loaded at timestamp: {}", event.timestamp);
     }
 
@@ -50,7 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
 
     // Gracefully close the connection
-    cdp.close().await;
+    cdp.close();
     // Wait until the background WebSocket loop has completed shutdown.
     tokio::time::timeout(Duration::from_secs(5), cdp.closed()).await?;
 

@@ -1,5 +1,13 @@
 # Rust
 /target/
+/.cargo-target-*/
+/cargo-target-*/
+.cdpkit-codegen.lock
+
+# Local agent workspace
+/AGENTS.md
+/.superpowers/
+/docs/superpowers/
 
 # IDE
 .vscode/

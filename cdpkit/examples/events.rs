@@ -1,5 +1,5 @@
 // Event handling example: Listen to multiple CDP events
-use cdpkit::{page, target, CDP};
+use cdpkit::{page, target, EventBuffer, CDP};
 use futures::StreamExt;
 
 #[tokio::main]
@@ -22,8 +22,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     page::methods::Enable::new().send(&session).await?;
 
     // Subscribe to page events (session-filtered)
-    let mut load_events = page::events::LoadEventFired::subscribe(&session);
-    let mut nav_events = page::events::FrameNavigated::subscribe(&session);
+    let buffer = EventBuffer::Unbounded;
+    let mut load_events = page::events::LoadEventFired::subscribe(&session, buffer);
+    let mut nav_events = page::events::FrameNavigated::subscribe(&session, buffer);
 
     // Navigate to first page
     println!("Navigating to https://example.com");
@@ -41,6 +42,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     loop {
         tokio::select! {
             Some(event) = load_events.next() => {
+                let event = event?;
                 event_count += 1;
                 println!("[{}] Page loaded at: {}", event_count, event.timestamp);
 
@@ -54,6 +56,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             Some(event) = nav_events.next() => {
+                let event = event?;
                 event_count += 1;
                 println!("[{}] Frame navigated: {:?}", event_count, event.frame.url);
             }

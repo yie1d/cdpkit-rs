@@ -1,0 +1,89 @@
+{
+  "version": { "major": "1", "minor": "3" },
+  "domains": [
+    {
+      "domain": "Alpha",
+      "types": [
+        { "id": "InputMode", "type": "string", "enum": ["allow", "deny"] },
+        { "id": "SharedMode", "type": "string", "enum": ["known", "unknown-value"] },
+        { "id": "LocalOutputMode", "type": "string", "enum": ["local"] },
+        { "id": "ArrayOutputMode", "type": "string", "enum": ["array"] },
+        {
+          "id": "PrimitiveCarrier",
+          "type": "object",
+          "properties": [
+            { "name": "text", "type": "string" },
+            { "name": "count", "type": "integer" },
+            { "name": "ratio", "type": "number" },
+            { "name": "enabled", "type": "boolean" },
+            { "name": "metadata", "type": "object" },
+            { "name": "anything", "type": "any" },
+            { "name": "labels", "type": "array", "items": { "type": "string" } },
+            { "name": "size", "type": "string", "enum": ["small", "large"] }
+          ]
+        },
+        {
+          "id": "InputEnvelope",
+          "type": "object",
+          "properties": [
+            { "name": "mode", "$ref": "InputMode" },
+            { "name": "cross", "$ref": "Beta.CrossCycle" }
+          ]
+        },
+        { "id": "CycleA", "type": "object", "properties": [{ "name": "next", "$ref": "CycleB" }] },
+        {
+          "id": "CycleB",
+          "type": "object",
+          "properties": [
+            { "name": "next", "$ref": "CycleA", "optional": true },
+            { "name": "localMode", "$ref": "LocalOutputMode" },
+            { "name": "arrayModes", "type": "array", "items": { "$ref": "ArrayOutputMode" } },
+            { "name": "mode", "$ref": "SharedMode" },
+            { "name": "modes", "type": "array", "items": { "$ref": "SharedMode" } }
+          ]
+        }
+      ],
+      "commands": [
+        {
+          "name": "configure",
+          "parameters": [
+            { "name": "mode", "$ref": "InputMode" },
+            { "name": "inlineAction", "type": "string", "enum": ["start", "stop"] },
+            { "name": "envelope", "$ref": "InputEnvelope" }
+          ],
+          "returns": [
+            { "name": "requiredExperimental", "type": "string", "experimental": true },
+            { "name": "optionalValue", "type": "string", "optional": true },
+            { "name": "shared", "$ref": "SharedMode" },
+            { "name": "inlineResult", "type": "string", "enum": ["ready", "busy"] }
+          ]
+        }
+      ],
+      "events": [
+        {
+          "name": "changed",
+          "parameters": [
+            { "name": "carrier", "$ref": "PrimitiveCarrier" },
+            { "name": "cycle", "$ref": "CycleA" },
+            { "name": "cross", "$ref": "Beta.CrossCycle" },
+            { "name": "inlineEvent", "type": "string", "enum": ["created", "removed"] }
+          ]
+        }
+      ]
+    },
+    {
+      "domain": "Beta",
+      "types": [
+        { "id": "CrossOutputMode", "type": "string", "enum": ["cross"] },
+        {
+          "id": "CrossCycle",
+          "type": "object",
+          "properties": [
+            { "name": "back", "$ref": "Alpha.CycleA" },
+            { "name": "mode", "$ref": "CrossOutputMode" }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,277 @@
+{
+  "version": { "major": "1", "minor": "3" },
+  "domains": [
+    {
+      "domain": "type",
+      "types": [
+        { "id": "Self", "type": "string" },
+        { "id": "123-value", "type": "string" },
+        { "id": "foo.bar", "type": "string" },
+        {
+          "id": "KeywordFields",
+          "type": "object",
+          "properties": [
+            { "name": "type", "type": "string" },
+            { "name": "async", "type": "string" },
+            { "name": "await", "type": "string" },
+            { "name": "dyn", "type": "string" },
+            { "name": "crate", "type": "string" },
+            { "name": "self", "type": "string" },
+            { "name": "123-value", "type": "string" },
+            { "name": "foo.bar", "type": "string" },
+            { "name": "as", "type": "string" },
+            { "name": "break", "type": "string" },
+            { "name": "const", "type": "string" },
+            { "name": "continue", "type": "string" },
+            { "name": "else", "type": "string" },
+            { "name": "enum", "type": "string" },
+            { "name": "extern", "type": "string" },
+            { "name": "false", "type": "string" },
+            { "name": "fn", "type": "string" },
+            { "name": "for", "type": "string" },
+            { "name": "if", "type": "string" },
+            { "name": "impl", "type": "string" },
+            { "name": "in", "type": "string" },
+            { "name": "let", "type": "string" },
+            { "name": "loop", "type": "string" },
+            { "name": "match", "type": "string" },
+            { "name": "mod", "type": "string" },
+            { "name": "move", "type": "string" },
+            { "name": "mut", "type": "string" },
+            { "name": "pub", "type": "string" },
+            { "name": "ref", "type": "string" },
+            { "name": "return", "type": "string" },
+            { "name": "static", "type": "string" },
+            { "name": "struct", "type": "string" },
+            { "name": "super", "type": "string" },
+            { "name": "trait", "type": "string" },
+            { "name": "true", "type": "string" },
+            { "name": "unsafe", "type": "string" },
+            { "name": "use", "type": "string" },
+            { "name": "where", "type": "string" },
+            { "name": "while", "type": "string" },
+            { "name": "abstract", "type": "string" },
+            { "name": "become", "type": "string" },
+            { "name": "box", "type": "string" },
+            { "name": "do", "type": "string" },
+            { "name": "final", "type": "string" },
+            { "name": "macro", "type": "string" },
+            { "name": "override", "type": "string" },
+            { "name": "priv", "type": "string" },
+            { "name": "typeof", "type": "string" },
+            { "name": "unsized", "type": "string" },
+            { "name": "virtual", "type": "string" },
+            { "name": "yield", "type": "string" },
+            { "name": "try", "type": "string" },
+            { "name": "macro_rules", "type": "string" },
+            { "name": "union", "type": "string" },
+            { "name": "naïve-value", "type": "string" }
+          ]
+        },
+        {
+          "id": "SelfField",
+          "type": "object",
+          "properties": [{ "name": "Self", "type": "string" }]
+        },
+        {
+          "id": "KeywordVariants",
+          "type": "string",
+          "enum": ["Self", "123-value", "foo.bar"]
+        }
+      ],
+      "commands": [
+        {
+          "name": "123-value",
+          "parameters": [{ "name": "async", "type": "string", "optional": true }],
+          "returns": [{ "name": "await", "type": "string" }]
+        }
+      ],
+      "events": [
+        {
+          "name": "foo.bar",
+          "parameters": [{ "name": "dyn", "type": "string" }]
+        }
+      ]
+    },
+    {
+      "domain": "Collision",
+      "types": [
+        { "id": "foo-bar", "type": "string" },
+        { "id": "foo_bar", "type": "string" }
+      ]
+    },
+    {
+      "domain": "EscapedLiterals",
+      "types": [
+        {
+          "id": "WireValues",
+          "type": "object",
+          "properties": [
+            { "name": "wire\"\\value", "type": "string" },
+            { "name": "control\n\r\t\u0000\u0001雪", "type": "string", "optional": true }
+          ]
+        },
+        {
+          "id": "EscapedEnum",
+          "type": "string",
+          "enum": ["enum\"\\value", "control\n\r\t\u0000\u0001雪"]
+        }
+      ],
+      "commands": [
+        { "name": "escapedCommand\"\\value" },
+        { "name": "controlCommand\n\r\t\u0000\u0001雪" }
+      ],
+      "events": [
+        {
+          "name": "escapedEvent\"\\value",
+          "parameters": [{ "name": "event\"\\value", "type": "string" }]
+        },
+        {
+          "name": "controlEvent\n\r\t\u0000\u0001雪",
+          "parameters": [{ "name": "control\n\r\t\u0000\u0001雪", "type": "string" }]
+        }
+      ]
+    },
+    {
+      "domain": "Shadowing",
+      "types": [
+        { "id": "Method", "type": "string" },
+        { "id": "Event", "type": "string" },
+        { "id": "String", "type": "string" },
+        { "id": "Option", "type": "string" },
+        { "id": "Vec", "type": "array", "items": { "type": "string" } },
+        { "id": "Box", "type": "string" },
+        { "id": "Result", "type": "string" },
+        { "id": "Error", "type": "string" },
+        { "id": "Sender", "type": "string" },
+        { "id": "EventStream", "type": "string" },
+        { "id": "EventStreamResult", "type": "string" },
+        {
+          "id": "References",
+          "type": "object",
+          "properties": [
+            { "name": "local", "$ref": "String" },
+            { "name": "external", "$ref": "serde_json.Value" },
+            { "name": "typesDomain", "$ref": "types.Value" }
+          ]
+        }
+      ],
+      "commands": [
+        {
+          "name": "Method",
+          "parameters": [
+            { "name": "methodsDomain", "$ref": "methods.Value" },
+            { "name": "responsesDomain", "$ref": "responses.Value" }
+          ],
+          "returns": [
+            { "name": "value", "$ref": "String" },
+            { "name": "typesDomain", "$ref": "types.Value" }
+          ]
+        },
+        { "name": "Event" },
+        { "name": "String" },
+        { "name": "Option" },
+        { "name": "Vec" },
+        { "name": "Box" },
+        { "name": "Result" },
+        { "name": "Error" },
+        { "name": "Sender" },
+        { "name": "EventStream" },
+        { "name": "EventStreamResult" }
+      ],
+      "events": [
+        {
+          "name": "Method",
+          "parameters": [
+            { "name": "value", "$ref": "String" },
+            { "name": "eventsDomain", "$ref": "events.Value" },
+            { "name": "typesDomain", "$ref": "types.Value" }
+          ]
+        },
+        { "name": "Event" },
+        { "name": "String" },
+        { "name": "Option" },
+        { "name": "Vec" },
+        { "name": "Box" },
+        { "name": "Result" },
+        { "name": "Error" },
+        { "name": "Sender" },
+        { "name": "EventStream" },
+        { "name": "EventStreamResult" }
+      ]
+    },
+    {
+      "domain": "serde",
+      "types": [{ "id": "Value", "type": "string" }]
+    },
+    {
+      "domain": "serde_json",
+      "types": [{ "id": "Value", "type": "string" }]
+    },
+    {
+      "domain": "std",
+      "types": [{ "id": "Value", "type": "string", "enum": ["value"] }]
+    },
+    {
+      "domain": "types",
+      "types": [{ "id": "Value", "type": "string" }]
+    },
+    {
+      "domain": "responses",
+      "types": [{ "id": "Value", "type": "string" }]
+    },
+    {
+      "domain": "methods",
+      "types": [{ "id": "Value", "type": "string" }]
+    },
+    {
+      "domain": "events",
+      "types": [{ "id": "Value", "type": "string" }]
+    },
+    {
+      "domain": "ShadowCollision",
+      "types": [
+        { "id": "String", "type": "string" },
+        { "id": "String_", "type": "string" }
+      ]
+    },
+    {
+      "domain": "Degenerate",
+      "types": [
+        {
+          "id": "",
+          "type": "object",
+          "properties": [{ "name": "_", "type": "string" }]
+        }
+      ],
+      "commands": [
+        {
+          "name": "!!!",
+          "parameters": [{ "name": "", "type": "string" }],
+          "returns": [{ "name": "_", "type": "string" }]
+        }
+      ],
+      "events": [
+        {
+          "name": "_",
+          "parameters": [{ "name": "...", "type": "string" }]
+        }
+      ]
+    },
+    {
+      "domain": "_",
+      "types": [{ "id": "Value", "type": "string" }]
+    },
+    {
+      "domain": "!!!",
+      "types": [{ "id": "Value", "type": "string" }]
+    },
+    {
+      "domain": "DegenerateCollision",
+      "types": [
+        { "id": "", "type": "string" },
+        { "id": "_", "type": "string" }
+      ]
+    }
+  ]
+}

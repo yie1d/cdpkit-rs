@@ -1,3 +1,13 @@
+//! CDP domains are re-exported at the crate root; the generated container is private.
+//!
+//! ```
+//! use cdpkit::accessibility;
+//! ```
+//!
+//! ```compile_fail
+//! use cdpkit::protocol;
+//! ```
+
 mod error;
 mod inner;
 mod listeners;
@@ -6,7 +16,8 @@ mod types;
 // Generated CDP protocol definitions
 #[allow(clippy::all)]
 #[allow(deprecated)]
-pub mod protocol;
+#[allow(private_interfaces)]
+mod protocol;
 
 pub use error::CdpError;
 pub use types::Method;
@@ -17,7 +28,6 @@ pub use protocol::*;
 use inner::CDPInner;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -37,47 +47,20 @@ pub enum CloseReason {
 /// Default timeout for the WebSocket handshake during connection (30 seconds).
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Type alias for CDP event streams returned by `subscribe()`.
-pub type EventStream<T> = std::pin::Pin<Box<dyn futures::Stream<Item = T> + Send>>;
-
-/// Shared statistics for one event subscription.
-#[derive(Clone, Debug, Default)]
-pub struct EventStreamStats {
-    dropped_events: Arc<AtomicU64>,
-}
-
-impl EventStreamStats {
-    /// Number of events dropped because the bounded subscription buffer overflowed.
-    pub fn dropped_events(&self) -> u64 {
-        self.dropped_events.load(Ordering::Relaxed)
-    }
-
-    pub(crate) fn record_drop(&self) {
-        self.dropped_events.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-/// CDP event stream that surfaces deserialization and overflow errors.
-pub struct EventStreamResult<T> {
+/// A bounded CDP event stream that surfaces decode and overflow failures.
+pub struct EventStream<T> {
     inner: Pin<Box<dyn futures::Stream<Item = Result<T, CdpError>> + Send>>,
-    stats: EventStreamStats,
 }
 
-impl<T> EventStreamResult<T> {
+impl<T> EventStream<T> {
     pub(crate) fn new(
         inner: Pin<Box<dyn futures::Stream<Item = Result<T, CdpError>> + Send>>,
-        stats: EventStreamStats,
     ) -> Self {
-        Self { inner, stats }
-    }
-
-    /// Return a cloneable handle to this subscription's overflow statistics.
-    pub fn stats(&self) -> EventStreamStats {
-        self.stats.clone()
+        Self { inner }
     }
 }
 
-impl<T> futures::Stream for EventStreamResult<T> {
+impl<T> futures::Stream for EventStream<T> {
     type Item = Result<T, CdpError>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
@@ -85,31 +68,22 @@ impl<T> futures::Stream for EventStreamResult<T> {
     }
 }
 
-/// Overflow behavior for explicitly bounded event streams.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EventOverflowStrategy {
-    /// Drop the incoming event when the per-subscriber buffer is already full.
-    DropNewest,
-    /// Close the subscriber stream when the per-subscriber buffer overflows.
-    CloseStream,
-}
-
 /// Buffering policy for event subscriptions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EventStreamPolicy {
-    /// Preserve the historical behavior: unbounded per-subscription buffering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EventBuffer {
+    /// Retain all locally delivered events. Consumers must drain promptly.
+    #[default]
     Unbounded,
-    /// Bound the per-subscription buffer and apply an explicit overflow strategy.
-    Bounded {
-        capacity: NonZeroUsize,
-        overflow: EventOverflowStrategy,
-    },
+    /// Fail this subscription when its non-zero local capacity is exceeded.
+    Bounded(NonZeroUsize),
 }
 
 /// Sealed trait module — prevents external implementations of [`Sender`].
 #[allow(private_interfaces)]
 mod sealed {
     use crate::inner::CDPInner;
+    use crate::{EventBuffer, EventStream};
+    use serde::de::DeserializeOwned;
     use std::sync::Arc;
 
     pub trait Sealed {
@@ -143,6 +117,23 @@ mod sealed {
             &self.cdp.inner
         }
     }
+
+    pub trait GeneratedEventBridge: Sealed {
+        fn event_stream<T>(&self, event_name: &str, buffer: EventBuffer) -> EventStream<T>
+        where
+            T: DeserializeOwned + Send + 'static,
+        {
+            Sealed::inner(self).event_stream(
+                event_name,
+                Sealed::session_id(self).map(str::to_owned),
+                buffer,
+            )
+        }
+    }
+
+    impl GeneratedEventBridge for crate::CDP {}
+    impl GeneratedEventBridge for crate::Session<'_> {}
+    impl GeneratedEventBridge for crate::OwnedSession {}
 }
 
 /// Trait for types that can send CDP commands and subscribe to events.
@@ -151,7 +142,7 @@ mod sealed {
 /// - [`CDP`] — sends at browser level (no session)
 /// - [`Session`] — sends within a specific session (borrowed)
 /// - [`OwnedSession`] — sends within a specific session (owned, `Send + 'static`)
-pub trait Sender: sealed::Sealed {
+pub trait Sender: sealed::Sealed + sealed::GeneratedEventBridge {
     /// Send a typed CDP command.
     fn send_cmd<C: Method>(
         &self,
@@ -182,54 +173,6 @@ pub trait Sender: sealed::Sealed {
                 .send_raw(method, params, sealed::Sealed::session_id(self))
                 .await
         }
-    }
-
-    /// Subscribe to a CDP event stream.
-    fn event_stream<T>(&self, event_name: &str) -> EventStream<T>
-    where
-        T: serde::de::DeserializeOwned + Send + 'static,
-    {
-        self.event_stream_with_policy(event_name, EventStreamPolicy::Unbounded)
-    }
-
-    /// Subscribe to a CDP event stream with an explicit buffering policy.
-    fn event_stream_with_policy<T>(
-        &self,
-        event_name: &str,
-        policy: EventStreamPolicy,
-    ) -> EventStream<T>
-    where
-        T: serde::de::DeserializeOwned + Send + 'static,
-    {
-        sealed::Sealed::inner(self).event_stream(
-            event_name,
-            sealed::Sealed::session_id(self).map(str::to_owned),
-            policy,
-        )
-    }
-
-    /// Subscribe to a CDP event stream and surface deserialization errors as `Result`.
-    fn event_stream_result<T>(&self, event_name: &str) -> EventStreamResult<T>
-    where
-        T: serde::de::DeserializeOwned + Send + 'static,
-    {
-        self.event_stream_result_with_policy(event_name, EventStreamPolicy::Unbounded)
-    }
-
-    /// Subscribe to a CDP event stream with explicit buffering and explicit decode errors.
-    fn event_stream_result_with_policy<T>(
-        &self,
-        event_name: &str,
-        policy: EventStreamPolicy,
-    ) -> EventStreamResult<T>
-    where
-        T: serde::de::DeserializeOwned + Send + 'static,
-    {
-        sealed::Sealed::inner(self).event_stream_result(
-            event_name,
-            sealed::Sealed::session_id(self).map(str::to_owned),
-            policy,
-        )
     }
 }
 
@@ -315,18 +258,6 @@ impl Clone for CDP {
     }
 }
 
-impl Drop for CDP {
-    fn drop(&mut self) {
-        // When the last CDP handle is dropped, trigger connection shutdown
-        // so the background message loop task doesn't leak the WebSocket.
-        if Arc::strong_count(&self.inner) == 1 {
-            // Last handle — send a close frame non-blocking.
-            // If the channel is already closed or the loop already exited, ignore the error.
-            self.inner.try_close();
-        }
-    }
-}
-
 /// A CDP session bound to a specific target (borrowed).
 ///
 /// Created via [`CDP::session()`]. Cannot be sent across `tokio::spawn` boundaries.
@@ -340,6 +271,16 @@ impl Session<'_> {
     /// Get the session ID.
     pub fn id(&self) -> &str {
         &self.session_id
+    }
+
+    /// Subscribe to a bounded CDP event stream with an explicit overflow policy.
+    pub fn event_stream<T>(&self, event_name: &str, buffer: EventBuffer) -> EventStream<T>
+    where
+        T: serde::de::DeserializeOwned + Send + 'static,
+    {
+        self.cdp
+            .inner
+            .event_stream(event_name, Some(self.session_id.clone()), buffer)
     }
 }
 
@@ -357,9 +298,27 @@ impl OwnedSession {
     pub fn id(&self) -> &str {
         &self.session_id
     }
+
+    /// Subscribe to a bounded CDP event stream with an explicit overflow policy.
+    pub fn event_stream<T>(&self, event_name: &str, buffer: EventBuffer) -> EventStream<T>
+    where
+        T: serde::de::DeserializeOwned + Send + 'static,
+    {
+        self.cdp
+            .inner
+            .event_stream(event_name, Some(self.session_id.clone()), buffer)
+    }
 }
 
 impl CDP {
+    /// Subscribe to a bounded CDP event stream with an explicit overflow policy.
+    pub fn event_stream<T>(&self, event_name: &str, buffer: EventBuffer) -> EventStream<T>
+    where
+        T: serde::de::DeserializeOwned + Send + 'static,
+    {
+        self.inner.event_stream(event_name, None, buffer)
+    }
+
     /// Connect to Chrome through HTTP discovery (most common usage).
     ///
     /// Accepts only `host:port` or `http://host:port`, then discovers the WebSocket URL
@@ -431,12 +390,15 @@ impl CDP {
         CDP_VERSION
     }
 
-    /// Gracefully close the CDP connection.
-    pub async fn close(&self) {
-        self.inner.close().await;
+    /// Request CDP connection shutdown without waiting for completion.
+    ///
+    /// Use [`closed`](Self::closed) to wait until transport shutdown and
+    /// listener cleanup have completed.
+    pub fn close(&self) {
+        self.inner.close();
     }
 
-    /// Check if the connection has been closed.
+    /// Check whether connection shutdown has been requested or completed.
     pub fn is_closed(&self) -> bool {
         self.inner.is_closed()
     }

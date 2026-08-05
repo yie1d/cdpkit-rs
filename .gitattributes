@@ -1,0 +1,3 @@
+cdpkit_codegen/protocol/*.json text eol=lf
+cdpkit_codegen/protocol/SHA256SUMS text eol=lf
+cdpkit/src/protocol.rs text eol=lf

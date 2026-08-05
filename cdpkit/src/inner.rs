@@ -1,7 +1,7 @@
 use crate::error::CdpError;
-use crate::listeners::{EventListeners, EventReceiver};
+use crate::listeners::{EventListeners, ListenerRegistration};
 use crate::types::Method;
-use crate::{EventStreamPolicy, EventStreamResult, EventStreamStats};
+use crate::{EventBuffer, EventStream};
 use futures::stream::Stream;
 use futures::{SinkExt, StreamExt};
 use serde::de::DeserializeOwned;
@@ -9,16 +9,62 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
-use tokio::net::TcpStream;
-use tokio::sync::{mpsc, oneshot, watch, Mutex};
+use tokio::sync::{mpsc, oneshot, watch, Notify};
+use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 use tracing::{debug, error, info, trace, warn};
 
-type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type RawEventStream = Pin<Box<dyn Stream<Item = Result<Arc<Value>, CdpError>> + Send>>;
+type ResponseSender = oneshot::Sender<Result<Value, CdpError>>;
+
+struct QueuedCommand {
+    id: u64,
+    message: Message,
+    deadline: tokio::time::Instant,
+}
+
+struct RegisteredEventStream {
+    _registration: ListenerRegistration,
+    inner: RawEventStream,
+}
+
+impl Stream for RegisteredEventStream {
+    type Item = Result<Arc<Value>, CdpError>;
+
+    fn poll_next(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        self.inner.as_mut().poll_next(cx)
+    }
+}
+
+#[derive(Default)]
+struct PendingRequests {
+    entries: HashMap<u64, ResponseSender>,
+}
+
+struct PendingRequestRegistration {
+    id: u64,
+    pending: Weak<Mutex<PendingRequests>>,
+}
+
+impl Drop for PendingRequestRegistration {
+    fn drop(&mut self) {
+        if let Some(pending) = self.pending.upgrade() {
+            lock_pending(&pending).entries.remove(&self.id);
+        }
+    }
+}
+
+fn lock_pending(pending: &Mutex<PendingRequests>) -> MutexGuard<'_, PendingRequests> {
+    pending.lock().unwrap_or_else(|error| {
+        warn!("PendingRequests Mutex was poisoned, recovering");
+        error.into_inner()
+    })
+}
 
 /// Channel capacity for outgoing WebSocket messages
 const WS_SEND_CAPACITY: usize = 256;
@@ -26,16 +72,36 @@ const WS_SEND_CAPACITY: usize = 256;
 /// Default timeout for CDP commands
 const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
+const CLOSE_WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+
+const CLOSE_ACK_TIMEOUT: Duration = Duration::from_secs(1);
+
 pub(crate) struct CDPInner {
-    tx: mpsc::Sender<Message>,
-    pending: Mutex<HashMap<u64, oneshot::Sender<Result<Value, CdpError>>>>,
-    event_listeners: Arc<std::sync::RwLock<EventListeners>>,
+    tx: mpsc::Sender<QueuedCommand>,
+    shared: Arc<SharedConnectionState>,
     next_id: AtomicU64,
-    closed: AtomicBool,
+}
+
+impl Drop for CDPInner {
+    fn drop(&mut self) {
+        self.shared.request_shutdown();
+    }
+}
+
+struct SharedConnectionState {
+    pending: Arc<Mutex<PendingRequests>>,
+    event_listeners: Arc<std::sync::RwLock<EventListeners>>,
+    shutdown_requested: AtomicBool,
+    shutdown_notify: Notify,
+    finalized: AtomicBool,
     close_complete: watch::Sender<bool>,
     _close_complete_rx: watch::Receiver<bool>,
     command_timeout_ms: AtomicU64,
     close_reason: std::sync::Mutex<Option<crate::CloseReason>>,
+}
+
+struct ConnectionTask {
+    shared: Arc<SharedConnectionState>,
 }
 
 impl CDPInner {
@@ -52,69 +118,63 @@ impl CDPInner {
 
         let (close_complete, close_complete_rx) = watch::channel(false);
 
-        let inner = Arc::new(Self {
-            tx,
-            pending: Mutex::new(HashMap::new()),
+        let shared = Arc::new(SharedConnectionState {
+            pending: Arc::new(Mutex::new(PendingRequests::default())),
             event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
-            next_id: AtomicU64::new(1),
-            closed: AtomicBool::new(false),
+            shutdown_requested: AtomicBool::new(false),
+            shutdown_notify: Notify::new(),
+            finalized: AtomicBool::new(false),
             close_complete,
             _close_complete_rx: close_complete_rx,
             command_timeout_ms: AtomicU64::new(DEFAULT_COMMAND_TIMEOUT.as_millis() as u64),
             close_reason: std::sync::Mutex::new(None),
         });
+        let inner = Arc::new(Self {
+            tx,
+            shared: Arc::clone(&shared),
+            next_id: AtomicU64::new(1),
+        });
 
-        let inner_clone = inner.clone();
+        let connection_task = ConnectionTask { shared };
         tokio::spawn(async move {
-            inner_clone.message_loop(ws, rx).await;
+            connection_task.run(ws, rx).await;
         });
 
         Ok(inner)
     }
 
-    pub async fn close(&self) {
-        if self.closed.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        // close_reason is set by the message loop based on exit path
-        let _ = self.tx.send(Message::Close(None)).await;
+    pub fn close(&self) {
+        self.shared.request_shutdown();
     }
 
     pub fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::Acquire)
+        self.shared.shutdown_requested.load(Ordering::Acquire)
     }
 
     pub fn set_command_timeout(&self, timeout: Duration) {
-        self.command_timeout_ms
+        self.shared
+            .command_timeout_ms
             .store(timeout.as_millis() as u64, Ordering::Relaxed);
     }
 
     pub fn close_reason(&self) -> Option<crate::CloseReason> {
-        self.close_reason
+        self.shared
+            .close_reason
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
     }
 
     pub async fn closed(&self) {
-        let mut close_complete = self.close_complete.subscribe();
+        let mut close_complete = self.shared.close_complete.subscribe();
         if *close_complete.borrow() {
             return;
         }
         let _ = close_complete.changed().await;
     }
 
-    /// Non-blocking close attempt used by `Drop for CDP`.
-    /// Sends a Close frame if the channel is still open; ignores errors.
-    pub(crate) fn try_close(&self) {
-        if self.closed.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let _ = self.tx.try_send(Message::Close(None));
-    }
-
     fn command_timeout(&self) -> Duration {
-        Duration::from_millis(self.command_timeout_ms.load(Ordering::Relaxed))
+        Duration::from_millis(self.shared.command_timeout_ms.load(Ordering::Relaxed))
     }
 
     pub async fn send_command<C: Method>(
@@ -160,39 +220,42 @@ impl CDPInner {
     }
 
     async fn send_message(&self, mut msg: Value, method: &str) -> Result<Value, CdpError> {
+        let deadline = tokio::time::Instant::now() + self.command_timeout();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         msg["id"] = serde_json::json!(id);
 
         let (tx, rx) = oneshot::channel();
 
-        {
-            let mut pending = self.pending.lock().await;
-            if self.closed.load(Ordering::Acquire) {
+        let _registration = {
+            let mut pending = lock_pending(&self.shared.pending);
+            if self.shared.shutdown_requested.load(Ordering::Acquire) {
                 return Err(CdpError::ConnectionClosed);
             }
-            pending.insert(id, tx);
-        }
+            pending.entries.insert(id, tx);
+            PendingRequestRegistration {
+                id,
+                pending: Arc::downgrade(&self.shared.pending),
+            }
+        };
 
         debug!(id = id, method = method, "Sending command");
         trace!("Command payload: {}", msg);
 
-        if self
-            .tx
-            .send(Message::Text(msg.to_string().into()))
-            .await
-            .is_err()
-        {
-            self.pending.lock().await.remove(&id);
-            return Err(CdpError::ConnectionClosed);
+        let command = QueuedCommand {
+            id,
+            message: Message::Text(msg.to_string().into()),
+            deadline,
+        };
+        match tokio::time::timeout_at(deadline, self.tx.send(command)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => return Err(CdpError::ConnectionClosed),
+            Err(_) => return Err(CdpError::Timeout),
         }
 
-        let response = match tokio::time::timeout(self.command_timeout(), rx).await {
+        let response = match tokio::time::timeout_at(deadline, rx).await {
             Ok(Ok(result)) => result?,
             Ok(Err(_)) => return Err(CdpError::ChannelClosed),
-            Err(_) => {
-                self.pending.lock().await.remove(&id);
-                return Err(CdpError::Timeout);
-            }
+            Err(_) => return Err(CdpError::Timeout),
         };
 
         debug!(id = id, method = method, "Received response");
@@ -205,34 +268,8 @@ impl CDPInner {
         &self,
         event_name: &str,
         session_id: Option<String>,
-        policy: EventStreamPolicy,
-    ) -> Pin<Box<dyn Stream<Item = T> + Send>>
-    where
-        T: DeserializeOwned + Send + 'static,
-    {
-        let results = self.event_stream_result(event_name, session_id, policy);
-        let event_name: Arc<str> = event_name.into();
-
-        Box::pin(results.filter_map(move |event| {
-            let event_name = Arc::clone(&event_name);
-            async move {
-                match event {
-                    Ok(event) => Some(event),
-                    Err(e) => {
-                        warn!(event = %event_name, error = %e, "Failed to deserialize event");
-                        None
-                    }
-                }
-            }
-        }))
-    }
-
-    pub fn event_stream_result<T>(
-        &self,
-        event_name: &str,
-        session_id: Option<String>,
-        policy: EventStreamPolicy,
-    ) -> EventStreamResult<T>
+        buffer: EventBuffer,
+    ) -> EventStream<T>
     where
         T: DeserializeOwned + Send + 'static,
     {
@@ -240,151 +277,156 @@ impl CDPInner {
 
         debug!(event = %event_name, "Subscribing to event");
 
-        let receiver = self
-            .event_listeners
-            .write()
-            .unwrap_or_else(|e| {
-                warn!("EventListeners RwLock was poisoned, recovering");
-                e.into_inner()
-            })
-            .add_listener(&event_name, session_id, policy);
+        let (receiver, registration) = EventListeners::register(
+            &self.shared.event_listeners,
+            &event_name,
+            session_id,
+            buffer,
+        );
 
-        let (rx_stream, stats): (RawEventStream, EventStreamStats) = match receiver {
-            EventReceiver::Unbounded(rx) => (
-                Box::pin(tokio_stream::wrappers::UnboundedReceiverStream::new(rx).map(Ok)),
-                EventStreamStats::default(),
-            ),
-            EventReceiver::Bounded {
-                receiver,
-                overflow,
-                capacity,
-            } => {
-                let stats = overflow.stats();
+        let capacity = receiver.capacity();
+        let event_name = Arc::clone(&event_name);
+        let stream = futures::stream::unfold(
+            (receiver, false),
+            move |(mut receiver, overflow_emitted)| {
                 let event_name = Arc::clone(&event_name);
-                let stream = futures::stream::unfold(
-                    (receiver, overflow, false),
-                    move |(mut receiver, overflow, overflow_emitted)| {
-                        let event_name = Arc::clone(&event_name);
-                        async move {
-                            if let Some(value) = receiver.recv().await {
-                                return Some((Ok(value), (receiver, overflow, overflow_emitted)));
-                            }
+                async move {
+                    if let Some(value) = receiver.recv().await {
+                        return Some((Ok(value), (receiver, overflow_emitted)));
+                    }
 
-                            if !overflow_emitted && overflow.closed_by_overflow() {
-                                let error = CdpError::EventStreamOverflow {
-                                    event: event_name.to_string(),
-                                    capacity,
-                                    dropped: overflow.stats().dropped_events(),
-                                };
-                                return Some((Err(error), (receiver, overflow, true)));
-                            }
+                    if !overflow_emitted && receiver.overflowed() {
+                        let error = CdpError::EventStreamOverflow {
+                            event: event_name.to_string(),
+                            capacity: capacity.expect("only bounded streams can overflow"),
+                        };
+                        return Some((Err(error), (receiver, true)));
+                    }
 
-                            None
-                        }
-                    },
-                );
-                (Box::pin(stream), stats)
-            }
+                    None
+                }
+            },
+        );
+        let rx_stream: RawEventStream = Box::pin(stream);
+
+        let registered_stream = RegisteredEventStream {
+            _registration: registration,
+            inner: rx_stream,
         };
 
-        EventStreamResult::new(
-            Box::pin(rx_stream.map(move |value| {
-                value.and_then(|value| serde_json::from_value((*value).clone()).map_err(Into::into))
-            })),
-            stats,
-        )
+        EventStream::new(Box::pin(registered_stream.map(move |value| {
+            value.and_then(|value| serde_json::from_value((*value).clone()).map_err(Into::into))
+        })))
     }
+}
 
-    async fn message_loop(&self, mut ws: WsStream, mut rx: mpsc::Receiver<Message>) {
+impl ConnectionTask {
+    async fn run<S>(&self, mut ws: S, mut rx: mpsc::Receiver<QueuedCommand>)
+    where
+        S: futures::Sink<Message, Error = tokio_tungstenite::tungstenite::Error>
+            + Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+            + Unpin,
+    {
         debug!("Starting message loop");
-        let exit_reason: Option<crate::CloseReason>;
-        loop {
+        let exit_reason = 'connection: loop {
+            if self.shared.shutdown_requested.load(Ordering::Acquire) {
+                break graceful_shutdown(&mut ws).await;
+            }
+
+            let shutdown = self.shared.shutdown_notify.notified();
+            tokio::pin!(shutdown);
             tokio::select! {
+                biased;
+                _ = &mut shutdown => {
+                    break graceful_shutdown(&mut ws).await;
+                }
                 msg = ws.next() => {
                     match msg {
                         Some(Ok(Message::Text(text))) => {
                             trace!("Received message: {}", text);
                             if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                                self.handle_message(value).await;
+                                self.handle_message(value);
                             } else {
                                 warn!("Failed to parse message as JSON: {}", text);
                             }
                         }
                         Some(Ok(Message::Close(frame))) => {
                             info!("WebSocket closed: {:?}", frame);
-                            exit_reason = Some(crate::CloseReason::Remote);
-                            let _ = ws.close(None).await;
-                            break;
+                            break crate::CloseReason::Remote;
                         }
                         None => {
                             warn!("WebSocket stream ended");
-                            exit_reason = Some(crate::CloseReason::Remote);
-                            break;
+                            break crate::CloseReason::Remote;
                         }
                         Some(Err(e)) => {
                             error!("WebSocket error: {}", e);
-                            exit_reason = Some(crate::CloseReason::Error(e.to_string()));
-                            break;
+                            break crate::CloseReason::Error(e.to_string());
                         }
                         _ => {}
                     }
                 }
                 msg = rx.recv() => {
                     match msg {
-                        Some(msg) => {
-                            if let Err(e) = ws.send(msg).await {
-                                error!("Failed to send message: {}", e);
-                                exit_reason = Some(crate::CloseReason::Error(e.to_string()));
-                                break;
+                        Some(command) => {
+                            if !self.shared.command_is_live(command.id) {
+                                continue;
+                            }
+                            if tokio::time::Instant::now() >= command.deadline {
+                                self.shared.fail_command(command.id, CdpError::Timeout);
+                                continue;
+                            }
+                            if self.shared.shutdown_requested.load(Ordering::Acquire) {
+                                break graceful_shutdown(&mut ws).await;
+                            }
+
+                            let QueuedCommand {
+                                id,
+                                message,
+                                deadline,
+                            } = command;
+                            tokio::select! {
+                                biased;
+                                _ = &mut shutdown => {
+                                    debug!("Shutdown interrupted an active WebSocket write");
+                                    break 'connection crate::CloseReason::Normal;
+                                }
+                                result = tokio::time::timeout_at(deadline, ws.send(message)) => {
+                                    match result {
+                                        Ok(Ok(())) => {}
+                                        Ok(Err(error)) => {
+                                            error!("Failed to send message: {}", error);
+                                            break 'connection crate::CloseReason::Error(error.to_string());
+                                        }
+                                        Err(_) => {
+                                            self.shared.fail_command(id, CdpError::Timeout);
+                                            break 'connection crate::CloseReason::Error(
+                                                "command write deadline exceeded".into()
+                                            );
+                                        }
+                                    }
+                                }
                             }
                         }
                         None => {
                             debug!("All senders dropped, shutting down");
-                            exit_reason = Some(crate::CloseReason::Normal);
-                            break;
+                            break graceful_shutdown(&mut ws).await;
                         }
                     }
                 }
             }
-        }
+        };
 
         debug!("Message loop ended, cleaning up");
-
-        // If `closed` is already true, it means close() (or try_close()) was called by the user
-        // before the loop exited — treat the exit as Normal regardless of the WS-level outcome.
-        let user_initiated = self.closed.load(Ordering::Acquire);
-        self.closed.store(true, Ordering::Release);
-
-        // Record close reason
-        if let Some(reason) = exit_reason {
-            let effective = if user_initiated {
-                crate::CloseReason::Normal
-            } else {
-                reason
-            };
-            *self.close_reason.lock().unwrap_or_else(|e| e.into_inner()) = Some(effective);
-        }
-
-        let mut pending = self.pending.lock().await;
-        for (_, tx) in pending.drain() {
-            let _ = tx.send(Err(CdpError::ConnectionClosed));
-        }
-        drop(pending);
-
-        self.event_listeners
-            .write()
-            .unwrap_or_else(|e| {
-                warn!("EventListeners RwLock was poisoned, recovering");
-                e.into_inner()
-            })
-            .clear();
-
-        let _ = self.close_complete.send(true);
+        self.shared.finalize(exit_reason);
     }
 
-    async fn handle_message(&self, value: Value) {
+    fn handle_message(&self, value: Value) {
         if let Some(id) = value.get("id").and_then(|v| v.as_u64()) {
-            if let Some(tx) = self.pending.lock().await.remove(&id) {
+            let response_sender = {
+                let mut pending = lock_pending(&self.shared.pending);
+                pending.entries.remove(&id)
+            };
+            if let Some(tx) = response_sender {
                 if let Some(error) = value.get("error") {
                     let code = error.get("code").and_then(|v| v.as_i64()).unwrap_or(-1);
                     let message = error
@@ -406,7 +448,8 @@ impl CDPInner {
             let params = value.get("params").cloned().unwrap_or(Value::Null);
             let session_id = value.get("sessionId").and_then(|v| v.as_str());
             trace!(event = method, "Dispatching event");
-            self.event_listeners
+            self.shared
+                .event_listeners
                 .write()
                 .unwrap_or_else(|e| {
                     warn!("EventListeners RwLock was poisoned, recovering");
@@ -419,12 +462,821 @@ impl CDPInner {
     }
 }
 
+async fn graceful_shutdown<S>(ws: &mut S) -> crate::CloseReason
+where
+    S: futures::Sink<Message, Error = tokio_tungstenite::tungstenite::Error>
+        + Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+        + Unpin,
+{
+    match tokio::time::timeout(CLOSE_WRITE_TIMEOUT, ws.send(Message::Close(None))).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            debug!("Failed to write WebSocket Close frame: {}", error);
+            return crate::CloseReason::Normal;
+        }
+        Err(_) => {
+            debug!("Timed out writing WebSocket Close frame");
+            return crate::CloseReason::Normal;
+        }
+    }
+
+    let deadline = tokio::time::Instant::now() + CLOSE_ACK_TIMEOUT;
+    loop {
+        match tokio::time::timeout_at(deadline, ws.next()).await {
+            Ok(Some(Ok(Message::Close(_)))) | Ok(None) => return crate::CloseReason::Normal,
+            Ok(Some(Ok(_))) => {}
+            Ok(Some(Err(error))) => {
+                debug!(
+                    "WebSocket closed while waiting for Close acknowledgement: {}",
+                    error
+                );
+                return crate::CloseReason::Normal;
+            }
+            Err(_) => {
+                debug!("Timed out waiting for WebSocket Close acknowledgement");
+                return crate::CloseReason::Normal;
+            }
+        }
+    }
+}
+
+impl SharedConnectionState {
+    fn command_is_live(&self, id: u64) -> bool {
+        lock_pending(&self.pending)
+            .entries
+            .get(&id)
+            .is_some_and(|sender| !sender.is_closed())
+    }
+
+    fn fail_command(&self, id: u64, error: CdpError) {
+        let sender = lock_pending(&self.pending).entries.remove(&id);
+        if let Some(sender) = sender {
+            let _ = sender.send(Err(error));
+        }
+    }
+
+    fn request_shutdown(&self) {
+        if !self.shutdown_requested.swap(true, Ordering::AcqRel) {
+            // Retain a permit if shutdown races with registration of the sole waiter.
+            self.shutdown_notify.notify_one();
+        }
+    }
+
+    fn finalize(&self, reason: crate::CloseReason) {
+        if self.finalized.swap(true, Ordering::AcqRel) {
+            return;
+        }
+
+        self.shutdown_requested.store(true, Ordering::Release);
+
+        let pending = {
+            let mut pending = lock_pending(&self.pending);
+            std::mem::take(&mut pending.entries)
+        };
+        for (_, tx) in pending {
+            let _ = tx.send(Err(CdpError::ConnectionClosed));
+        }
+
+        self.event_listeners
+            .write()
+            .unwrap_or_else(|e| {
+                warn!("EventListeners RwLock was poisoned, recovering");
+                e.into_inner()
+            })
+            .clear();
+
+        *self.close_reason.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason);
+        let _ = self.close_complete.send(true);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use futures::SinkExt;
+    use futures::{Sink, SinkExt, StreamExt};
+    use std::task::{Context, Poll};
     use tokio::net::TcpListener;
     use tokio::sync::oneshot;
+
+    struct PendingWebSocket;
+
+    struct SignalingPendingWebSocket {
+        write_started: Option<oneshot::Sender<()>>,
+    }
+
+    struct RecordingWebSocket {
+        sent: Arc<Mutex<Vec<Message>>>,
+    }
+
+    impl Stream for PendingWebSocket {
+        type Item = Result<Message, tokio_tungstenite::tungstenite::Error>;
+
+        fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            Poll::Pending
+        }
+    }
+
+    impl Sink<Message> for PendingWebSocket {
+        type Error = tokio_tungstenite::tungstenite::Error;
+
+        fn poll_ready(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            Poll::Pending
+        }
+
+        fn start_send(self: Pin<&mut Self>, _item: Message) -> Result<(), Self::Error> {
+            unreachable!("the fake transport never becomes writable")
+        }
+
+        fn poll_flush(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            Poll::Pending
+        }
+
+        fn poll_close(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            Poll::Pending
+        }
+    }
+
+    impl Stream for SignalingPendingWebSocket {
+        type Item = Result<Message, tokio_tungstenite::tungstenite::Error>;
+
+        fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            Poll::Pending
+        }
+    }
+
+    impl Sink<Message> for SignalingPendingWebSocket {
+        type Error = tokio_tungstenite::tungstenite::Error;
+
+        fn poll_ready(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            if let Some(write_started) = self.write_started.take() {
+                let _ = write_started.send(());
+            }
+            Poll::Pending
+        }
+
+        fn start_send(self: Pin<&mut Self>, _item: Message) -> Result<(), Self::Error> {
+            unreachable!("the fake transport never becomes writable")
+        }
+
+        fn poll_flush(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            Poll::Pending
+        }
+
+        fn poll_close(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            Poll::Pending
+        }
+    }
+
+    impl Stream for RecordingWebSocket {
+        type Item = Result<Message, tokio_tungstenite::tungstenite::Error>;
+
+        fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            Poll::Pending
+        }
+    }
+
+    impl Sink<Message> for RecordingWebSocket {
+        type Error = tokio_tungstenite::tungstenite::Error;
+
+        fn poll_ready(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn start_send(self: Pin<&mut Self>, item: Message) -> Result<(), Self::Error> {
+            self.sent
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .push(item);
+            Ok(())
+        }
+
+        fn poll_flush(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_close(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    async fn wait_for_pending_len(inner: &CDPInner, expected: usize) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if lock_pending(&inner.shared.pending).entries.len() == expected {
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("pending requests did not reach length {expected}"));
+    }
+
+    #[tokio::test]
+    async fn close_write_has_one_second_ceiling() {
+        let started = tokio::time::Instant::now();
+        let reason = graceful_shutdown(&mut PendingWebSocket).await;
+
+        assert_eq!(reason, crate::CloseReason::Normal);
+        assert!(started.elapsed() >= CLOSE_WRITE_TIMEOUT);
+        assert!(started.elapsed() < Duration::from_millis(1500));
+    }
+
+    #[tokio::test]
+    async fn shutdown_request_before_notify_registration_is_retained() {
+        let (close_complete, close_complete_rx) = watch::channel(false);
+        let shared = SharedConnectionState {
+            pending: Arc::new(Mutex::new(PendingRequests::default())),
+            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
+            shutdown_requested: AtomicBool::new(false),
+            shutdown_notify: Notify::new(),
+            finalized: AtomicBool::new(false),
+            close_complete,
+            _close_complete_rx: close_complete_rx,
+            command_timeout_ms: AtomicU64::new(DEFAULT_COMMAND_TIMEOUT.as_millis() as u64),
+            close_reason: Mutex::new(None),
+        };
+
+        assert!(!shared.shutdown_requested.load(Ordering::Acquire));
+        shared.request_shutdown();
+
+        tokio::time::timeout(
+            Duration::from_millis(100),
+            shared.shutdown_notify.notified(),
+        )
+        .await
+        .expect("shutdown request was lost before Notify registration");
+    }
+
+    #[tokio::test]
+    async fn dropping_last_public_handle_interrupts_active_write() {
+        let (close_complete, close_complete_rx) = watch::channel(false);
+        let shared = Arc::new(SharedConnectionState {
+            pending: Arc::new(Mutex::new(PendingRequests::default())),
+            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
+            shutdown_requested: AtomicBool::new(false),
+            shutdown_notify: Notify::new(),
+            finalized: AtomicBool::new(false),
+            close_complete,
+            _close_complete_rx: close_complete_rx,
+            command_timeout_ms: AtomicU64::new(DEFAULT_COMMAND_TIMEOUT.as_millis() as u64),
+            close_reason: Mutex::new(None),
+        });
+        let (tx, rx) = mpsc::channel(1);
+        let inner = Arc::new(CDPInner {
+            tx,
+            shared: Arc::clone(&shared),
+            next_id: AtomicU64::new(2),
+        });
+        let (response_tx, response_rx) = oneshot::channel();
+        lock_pending(&shared.pending).entries.insert(1, response_tx);
+        inner
+            .tx
+            .send(QueuedCommand {
+                id: 1,
+                message: Message::Text("{}".into()),
+                deadline: tokio::time::Instant::now() + Duration::from_secs(30),
+            })
+            .await
+            .unwrap();
+        let cdp = crate::CDP { inner };
+
+        let (write_started_tx, write_started_rx) = oneshot::channel();
+        let connection_task = ConnectionTask {
+            shared: Arc::clone(&shared),
+        };
+        let connection = tokio::spawn(async move {
+            connection_task
+                .run(
+                    SignalingPendingWebSocket {
+                        write_started: Some(write_started_tx),
+                    },
+                    rx,
+                )
+                .await;
+        });
+        write_started_rx.await.unwrap();
+
+        drop(response_rx);
+        assert_eq!(Arc::strong_count(&cdp.inner), 1);
+        drop(cdp);
+        assert!(shared.shutdown_requested.load(Ordering::Acquire));
+
+        tokio::time::timeout(Duration::from_millis(200), connection)
+            .await
+            .expect("last handle drop did not interrupt the active write")
+            .unwrap();
+        assert_eq!(
+            *shared
+                .close_reason
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()),
+            Some(crate::CloseReason::Normal)
+        );
+        assert!(lock_pending(&shared.pending).entries.is_empty());
+    }
+
+    #[tokio::test]
+    async fn shutdown_interrupts_active_write_with_saturated_queue() {
+        let (close_complete, close_complete_rx) = watch::channel(false);
+        let shared = Arc::new(SharedConnectionState {
+            pending: Arc::new(Mutex::new(PendingRequests::default())),
+            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
+            shutdown_requested: AtomicBool::new(false),
+            shutdown_notify: Notify::new(),
+            finalized: AtomicBool::new(false),
+            close_complete,
+            _close_complete_rx: close_complete_rx,
+            command_timeout_ms: AtomicU64::new(DEFAULT_COMMAND_TIMEOUT.as_millis() as u64),
+            close_reason: Mutex::new(None),
+        });
+        let connection_task = ConnectionTask {
+            shared: Arc::clone(&shared),
+        };
+        let (first_tx, _first_rx) = oneshot::channel();
+        let (second_tx, _second_rx) = oneshot::channel();
+        {
+            let mut pending = lock_pending(&shared.pending);
+            pending.entries.insert(1, first_tx);
+            pending.entries.insert(2, second_tx);
+        }
+        let (tx, rx) = mpsc::channel(1);
+        tx.try_send(QueuedCommand {
+            id: 1,
+            message: Message::Text("first".into()),
+            deadline: tokio::time::Instant::now() + Duration::from_secs(30),
+        })
+        .unwrap();
+
+        let connection = tokio::spawn(async move {
+            connection_task.run(PendingWebSocket, rx).await;
+        });
+
+        while tx.capacity() == 0 {
+            tokio::task::yield_now().await;
+        }
+        tx.try_send(QueuedCommand {
+            id: 2,
+            message: Message::Text("queued".into()),
+            deadline: tokio::time::Instant::now() + Duration::from_secs(30),
+        })
+        .unwrap();
+        assert!(matches!(
+            tx.try_send(QueuedCommand {
+                id: 3,
+                message: Message::Text("queue-full".into()),
+                deadline: tokio::time::Instant::now() + Duration::from_secs(30),
+            }),
+            Err(mpsc::error::TrySendError::Full(_))
+        ));
+
+        let close_shared = Arc::clone(&shared);
+        let close_caller = tokio::spawn(async move {
+            close_shared.request_shutdown();
+            futures::future::pending::<()>().await;
+        });
+        while !shared.shutdown_requested.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+        close_caller.abort();
+
+        tokio::time::timeout(Duration::from_millis(200), connection)
+            .await
+            .expect("shutdown did not interrupt the pending write")
+            .unwrap();
+        assert_eq!(
+            *shared
+                .close_reason
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()),
+            Some(crate::CloseReason::Normal)
+        );
+    }
+
+    #[test]
+    fn finalize_is_exactly_once() {
+        let (close_complete, close_complete_rx) = watch::channel(false);
+        let shared = SharedConnectionState {
+            pending: Arc::new(Mutex::new(PendingRequests::default())),
+            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
+            shutdown_requested: AtomicBool::new(false),
+            shutdown_notify: Notify::new(),
+            finalized: AtomicBool::new(false),
+            close_complete,
+            _close_complete_rx: close_complete_rx,
+            command_timeout_ms: AtomicU64::new(DEFAULT_COMMAND_TIMEOUT.as_millis() as u64),
+            close_reason: Mutex::new(None),
+        };
+
+        shared.finalize(crate::CloseReason::Normal);
+        shared.finalize(crate::CloseReason::Error("second finalize".into()));
+
+        assert_eq!(
+            *shared
+                .close_reason
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()),
+            Some(crate::CloseReason::Normal)
+        );
+        assert!(*shared._close_complete_rx.borrow());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unregister_dropped_event_stream_without_dispatch() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (release_tx, release_rx) = oneshot::channel();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            release_rx.await.unwrap();
+            ws.close(None).await.unwrap();
+        });
+
+        let inner = CDPInner::connect(
+            &format!("ws://127.0.0.1:{}", addr.port()),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+        let events = inner.event_stream::<Value>(
+            "Test.event",
+            None,
+            EventBuffer::Bounded(std::num::NonZeroUsize::new(1).unwrap()),
+        );
+
+        assert_eq!(
+            inner
+                .shared
+                .event_listeners
+                .read()
+                .unwrap_or_else(|error| error.into_inner())
+                .listener_count("Test.event"),
+            1
+        );
+
+        drop(events);
+
+        assert_eq!(
+            inner
+                .shared
+                .event_listeners
+                .read()
+                .unwrap_or_else(|error| error.into_inner())
+                .listener_count("Test.event"),
+            0
+        );
+        assert!(!inner
+            .shared
+            .event_listeners
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains_event("Test.event"));
+
+        release_tx.send(()).unwrap();
+        server.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_command_removes_pending_request() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (command_received_tx, command_received_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let message = ws.next().await.unwrap().unwrap();
+            assert!(matches!(message, Message::Text(_)));
+            command_received_tx.send(()).unwrap();
+            release_rx.await.unwrap();
+            ws.close(None).await.unwrap();
+        });
+
+        let inner = CDPInner::connect(
+            &format!("ws://127.0.0.1:{}", addr.port()),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+        let command_inner = Arc::clone(&inner);
+        let command = tokio::spawn(async move {
+            command_inner
+                .send_raw("Test.neverResponds", serde_json::json!({}), None)
+                .await
+        });
+
+        command_received_rx.await.unwrap();
+        wait_for_pending_len(&inner, 1).await;
+
+        command.abort();
+        let join_error = command.await.unwrap_err();
+        assert!(join_error.is_cancelled());
+        wait_for_pending_len(&inner, 0).await;
+        assert!(!inner.is_closed());
+
+        release_tx.send(()).unwrap();
+        server.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn outer_timeout_removes_pending_request() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (command_received_tx, command_received_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let message = ws.next().await.unwrap().unwrap();
+            assert!(matches!(message, Message::Text(_)));
+            command_received_tx.send(()).unwrap();
+            release_rx.await.unwrap();
+            ws.close(None).await.unwrap();
+        });
+
+        let inner = CDPInner::connect(
+            &format!("ws://127.0.0.1:{}", addr.port()),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+        inner.set_command_timeout(Duration::from_secs(5));
+        let command_inner = Arc::clone(&inner);
+        let command = tokio::spawn(async move {
+            tokio::time::timeout(
+                Duration::from_millis(500),
+                command_inner.send_raw("Test.neverResponds", serde_json::json!({}), None),
+            )
+            .await
+        });
+
+        command_received_rx.await.unwrap();
+        wait_for_pending_len(&inner, 1).await;
+
+        assert!(command.await.unwrap().is_err());
+        wait_for_pending_len(&inner, 0).await;
+        assert!(!inner.is_closed());
+
+        release_tx.send(()).unwrap();
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn command_deadline_covers_queue_admission() {
+        let (close_complete, close_complete_rx) = watch::channel(false);
+        let shared = Arc::new(SharedConnectionState {
+            pending: Arc::new(Mutex::new(PendingRequests::default())),
+            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
+            shutdown_requested: AtomicBool::new(false),
+            shutdown_notify: Notify::new(),
+            finalized: AtomicBool::new(false),
+            close_complete,
+            _close_complete_rx: close_complete_rx,
+            command_timeout_ms: AtomicU64::new(50),
+            close_reason: Mutex::new(None),
+        });
+        let (tx, _rx) = mpsc::channel(1);
+        let inner = Arc::new(CDPInner {
+            tx,
+            shared,
+            next_id: AtomicU64::new(1),
+        });
+
+        let first_inner = Arc::clone(&inner);
+        let first = tokio::spawn(async move {
+            first_inner
+                .send_raw("Test.first", serde_json::json!({}), None)
+                .await
+        });
+        while inner.tx.capacity() != 0 {
+            tokio::task::yield_now().await;
+        }
+
+        let error = tokio::time::timeout(
+            Duration::from_millis(200),
+            inner.send_raw("Test.second", serde_json::json!({}), None),
+        )
+        .await
+        .expect("queue admission ignored the command deadline")
+        .unwrap_err();
+
+        assert!(matches!(error, CdpError::Timeout));
+        first.abort();
+        wait_for_pending_len(&inner, 0).await;
+    }
+
+    #[tokio::test]
+    async fn cancelled_and_expired_queued_commands_are_not_written() {
+        let (close_complete, close_complete_rx) = watch::channel(false);
+        let shared = Arc::new(SharedConnectionState {
+            pending: Arc::new(Mutex::new(PendingRequests::default())),
+            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
+            shutdown_requested: AtomicBool::new(false),
+            shutdown_notify: Notify::new(),
+            finalized: AtomicBool::new(false),
+            close_complete,
+            _close_complete_rx: close_complete_rx,
+            command_timeout_ms: AtomicU64::new(DEFAULT_COMMAND_TIMEOUT.as_millis() as u64),
+            close_reason: Mutex::new(None),
+        });
+        let (expired_tx, expired_rx) = oneshot::channel();
+        lock_pending(&shared.pending).entries.insert(2, expired_tx);
+
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let websocket = RecordingWebSocket {
+            sent: Arc::clone(&sent),
+        };
+        let (tx, rx) = mpsc::channel(2);
+        tx.send(QueuedCommand {
+            id: 1,
+            message: Message::Text("cancelled-side-effect".into()),
+            deadline: tokio::time::Instant::now() + Duration::from_secs(30),
+        })
+        .await
+        .unwrap();
+        tx.send(QueuedCommand {
+            id: 2,
+            message: Message::Text("expired-side-effect".into()),
+            deadline: tokio::time::Instant::now() - Duration::from_millis(1),
+        })
+        .await
+        .unwrap();
+        drop(tx);
+
+        let connection_task = ConnectionTask {
+            shared: Arc::clone(&shared),
+        };
+        tokio::time::timeout(
+            Duration::from_millis(1500),
+            connection_task.run(websocket, rx),
+        )
+        .await
+        .expect("connection task did not finish after draining the queue");
+
+        {
+            let sent = sent.lock().unwrap_or_else(|error| error.into_inner());
+            assert!(
+                sent.iter()
+                    .all(|message| !matches!(message, Message::Text(_))),
+                "cancelled or expired side-effect command reached the sink: {:?}",
+                *sent
+            );
+        }
+        assert!(matches!(expired_rx.await.unwrap(), Err(CdpError::Timeout)));
+    }
+
+    #[tokio::test]
+    async fn command_deadline_during_write_is_connection_fatal() {
+        let (close_complete, close_complete_rx) = watch::channel(false);
+        let shared = Arc::new(SharedConnectionState {
+            pending: Arc::new(Mutex::new(PendingRequests::default())),
+            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
+            shutdown_requested: AtomicBool::new(false),
+            shutdown_notify: Notify::new(),
+            finalized: AtomicBool::new(false),
+            close_complete,
+            _close_complete_rx: close_complete_rx,
+            command_timeout_ms: AtomicU64::new(DEFAULT_COMMAND_TIMEOUT.as_millis() as u64),
+            close_reason: Mutex::new(None),
+        });
+        let (timed_out_tx, timed_out_rx) = oneshot::channel();
+        let (other_tx, other_rx) = oneshot::channel();
+        {
+            let mut pending = lock_pending(&shared.pending);
+            pending.entries.insert(1, timed_out_tx);
+            pending.entries.insert(2, other_tx);
+        }
+        let (tx, rx) = mpsc::channel(1);
+        tx.send(QueuedCommand {
+            id: 1,
+            message: Message::Text("stuck-write".into()),
+            deadline: tokio::time::Instant::now() + Duration::from_millis(50),
+        })
+        .await
+        .unwrap();
+
+        let connection_task = ConnectionTask {
+            shared: Arc::clone(&shared),
+        };
+        tokio::time::timeout(
+            Duration::from_millis(200),
+            connection_task.run(PendingWebSocket, rx),
+        )
+        .await
+        .expect("write deadline did not stop the connection task");
+
+        assert!(matches!(
+            timed_out_rx.await.unwrap(),
+            Err(CdpError::Timeout)
+        ));
+        assert!(matches!(
+            other_rx.await.unwrap(),
+            Err(CdpError::ConnectionClosed)
+        ));
+        assert_eq!(
+            *shared
+                .close_reason
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()),
+            Some(crate::CloseReason::Error(
+                "command write deadline exceeded".into()
+            ))
+        );
+        assert!(lock_pending(&shared.pending).entries.is_empty());
+    }
+
+    #[tokio::test]
+    async fn late_response_after_timeout_is_ignored() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+
+            let first = ws.next().await.unwrap().unwrap();
+            let first: Value = match first {
+                Message::Text(text) => serde_json::from_str(&text).unwrap(),
+                other => panic!("expected first command, got {other:?}"),
+            };
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            ws.send(Message::Text(
+                serde_json::json!({"id": first["id"], "result": {"late": true}})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+
+            let second = ws.next().await.unwrap().unwrap();
+            let second: Value = match second {
+                Message::Text(text) => serde_json::from_str(&text).unwrap(),
+                other => panic!("expected second command, got {other:?}"),
+            };
+            ws.send(Message::Text(
+                serde_json::json!({"id": second["id"], "result": {"current": true}})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+        });
+
+        let inner = CDPInner::connect(
+            &format!("ws://127.0.0.1:{}", addr.port()),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+        inner.set_command_timeout(Duration::from_millis(50));
+        assert!(matches!(
+            inner
+                .send_raw("Test.late", serde_json::json!({}), None)
+                .await,
+            Err(CdpError::Timeout)
+        ));
+        wait_for_pending_len(&inner, 0).await;
+
+        inner.set_command_timeout(Duration::from_millis(500));
+        let response = inner
+            .send_raw("Test.current", serde_json::json!({}), None)
+            .await
+            .unwrap();
+        assert_eq!(response, serde_json::json!({"current": true}));
+        wait_for_pending_len(&inner, 0).await;
+        server.await.unwrap();
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn closed_waits_until_listener_cleanup_finishes() {
@@ -445,13 +1297,16 @@ mod tests {
         )
         .await
         .unwrap();
-        let mut events =
-            inner.event_stream_result::<Value>("Test.event", None, EventStreamPolicy::Unbounded);
+        let mut events = inner.event_stream::<Value>(
+            "Test.event",
+            None,
+            EventBuffer::Bounded(std::num::NonZeroUsize::new(1).unwrap()),
+        );
 
         let mut closed = Box::pin(inner.closed());
         assert!(futures::poll!(&mut closed).is_pending());
 
-        let event_listeners = Arc::clone(&inner.event_listeners);
+        let event_listeners = Arc::clone(&inner.shared.event_listeners);
         let (locked_tx, locked_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let lock_holder = std::thread::spawn(move || {
@@ -472,6 +1327,10 @@ mod tests {
                 .is_err(),
             "closed() resolved before listener cleanup could acquire its lock"
         );
+        assert!(
+            inner.close_reason().is_none(),
+            "close reason was published before listener cleanup finished"
+        );
 
         release_tx.send(()).unwrap();
         lock_holder.join().unwrap();
@@ -481,7 +1340,7 @@ mod tests {
         server.await.unwrap();
 
         assert!(inner.close_reason().is_some());
-        assert!(inner.pending.lock().await.is_empty());
+        assert!(lock_pending(&inner.shared.pending).entries.is_empty());
         assert!(events.next().await.is_none());
     }
 }

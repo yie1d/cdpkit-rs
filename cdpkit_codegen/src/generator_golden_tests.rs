@@ -1,10 +1,10 @@
-use cdpkit_codegen::{generator, parser::Protocol};
+use crate::{generator, parser::Protocol};
 use std::path::PathBuf;
 
 fn generated_output() -> String {
     let protocol: Protocol =
-        serde_json::from_str(include_str!("fixtures/mini_protocol.json")).unwrap();
-    generator::generate_code(&[protocol])
+        serde_json::from_str(include_str!("../tests/fixtures/mini_protocol.json")).unwrap();
+    generator::generate_code(&[protocol]).expect("fixture must generate")
 }
 
 fn complete_golden_path() -> PathBuf {
@@ -12,17 +12,23 @@ fn complete_golden_path() -> PathBuf {
 }
 
 fn complete_golden() -> String {
-    let mut expected = std::fs::read_to_string(complete_golden_path()).unwrap();
+    let mut expected =
+        normalize_newlines(&std::fs::read_to_string(complete_golden_path()).unwrap());
     expected.push('\n');
     expected
 }
 
 fn assert_complete_golden(output: &str) {
     let expected = complete_golden();
+    let output = normalize_newlines(output);
     assert_eq!(
         output, expected,
         "generated output differed from the complete mini protocol golden"
     );
+}
+
+fn normalize_newlines(value: &str) -> String {
+    value.replace("\r\n", "\n")
 }
 
 #[test]

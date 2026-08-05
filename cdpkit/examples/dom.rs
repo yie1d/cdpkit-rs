@@ -1,5 +1,5 @@
 // DOM manipulation example: Query and interact with DOM
-use cdpkit::{dom, page, target, CDP};
+use cdpkit::{dom, page, target, EventBuffer, CDP};
 use futures::StreamExt;
 
 #[tokio::main]
@@ -23,12 +23,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     dom::methods::Enable::new().send(&session).await?;
 
     // Navigate and wait for load
-    let mut events = page::events::LoadEventFired::subscribe(&session);
+    let buffer = EventBuffer::Unbounded;
+    let mut events = page::events::LoadEventFired::subscribe(&session, buffer);
     println!("Navigating to https://example.com");
     page::methods::Navigate::new("https://example.com")
         .send(&session)
         .await?;
-    events.next().await;
+    events.next().await.transpose()?;
     println!("Page loaded");
 
     // Get document

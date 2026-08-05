@@ -1,6 +1,4 @@
-use cdpkit::{
-    target, CdpError, CloseReason, EventOverflowStrategy, EventStreamPolicy, Method, Sender, CDP,
-};
+use cdpkit::{target, CdpError, CloseReason, EventBuffer, Method, Sender, CDP};
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -104,6 +102,58 @@ async fn start_controlled_client_close_server() -> (
     });
 
     (addr, close_seen_rx, finish_tx, handle)
+}
+
+async fn start_close_ack_withholding_server() -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let handle = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let (_write, mut read) = ws.split();
+
+        while let Some(Ok(message)) = read.next().await {
+            if matches!(message, Message::Close(_)) {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                break;
+            }
+        }
+    });
+
+    (addr, handle)
+}
+
+async fn start_shutdown_observing_server(
+) -> (String, oneshot::Receiver<()>, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (peer_closed_tx, peer_closed_rx) = oneshot::channel();
+
+    let handle = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+
+        use futures::SinkExt;
+        while let Some(message) = ws.next().await {
+            match message {
+                Ok(Message::Close(frame)) => {
+                    let _ = ws.send(Message::Close(frame)).await;
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+
+        let _ = peer_closed_tx.send(());
+    });
+
+    (
+        format!("ws://127.0.0.1:{}", addr.port()),
+        peer_closed_rx,
+        handle,
+    )
 }
 
 async fn start_controlled_remote_close_server(
@@ -261,7 +311,7 @@ async fn close_marks_connection_closed() {
     let cdp = CDP::connect_ws(&url).await.unwrap();
     assert!(!cdp.is_closed());
 
-    cdp.close().await;
+    cdp.close();
     assert!(cdp.is_closed());
 
     let err = TestEcho {
@@ -271,6 +321,103 @@ async fn close_marks_connection_closed() {
     .await
     .unwrap_err();
     assert!(matches!(err, CdpError::ConnectionClosed));
+}
+
+#[tokio::test]
+async fn close_is_synchronous_and_idempotent() {
+    let (addr, close_seen_rx, finish_tx, server) = start_controlled_client_close_server().await;
+    let url = format!("ws://127.0.0.1:{}", addr.port());
+    let cdp = CDP::connect_ws(&url).await.unwrap();
+
+    fn assert_synchronous(_: ()) {}
+
+    let first_close: () = cdp.close();
+    let second_close: () = cdp.close();
+    assert_synchronous(first_close);
+    assert_synchronous(second_close);
+    assert!(cdp.is_closed());
+
+    close_seen_rx.await.unwrap();
+    finish_tx.send(()).unwrap();
+    cdp.closed().await;
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn close_completes_when_peer_withholds_ack() {
+    let (addr, server) = start_close_ack_withholding_server().await;
+    let url = format!("ws://127.0.0.1:{}", addr.port());
+    let cdp = CDP::connect_ws(&url).await.unwrap();
+
+    let started = tokio::time::Instant::now();
+    cdp.close();
+    tokio::time::timeout(Duration::from_millis(1500), cdp.closed())
+        .await
+        .expect("shutdown exceeded the Close acknowledgement ceiling");
+
+    assert!(started.elapsed() >= Duration::from_secs(1));
+    assert_eq!(cdp.close_reason(), Some(CloseReason::Normal));
+    server.abort();
+}
+
+#[tokio::test]
+async fn dropping_last_cdp_handle_stops_connection() {
+    let (url, peer_closed, server) = start_shutdown_observing_server().await;
+    let cdp = CDP::connect_ws(&url).await.unwrap();
+
+    drop(cdp);
+
+    tokio::time::timeout(Duration::from_secs(2), peer_closed)
+        .await
+        .expect("last handle did not close the transport")
+        .unwrap();
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn dropping_one_clone_keeps_connection_alive() {
+    let (url, mut peer_closed, server) = start_shutdown_observing_server().await;
+    let cdp = CDP::connect_ws(&url).await.unwrap();
+    let remaining = cdp.clone();
+
+    drop(cdp);
+
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), &mut peer_closed)
+            .await
+            .is_err(),
+        "dropping one clone closed the transport"
+    );
+
+    drop(remaining);
+    tokio::time::timeout(Duration::from_secs(2), peer_closed)
+        .await
+        .expect("last clone did not close the transport")
+        .unwrap();
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn owned_session_retains_connection_until_dropped() {
+    let (url, mut peer_closed, server) = start_shutdown_observing_server().await;
+    let cdp = CDP::connect_ws(&url).await.unwrap();
+    let owned_session = cdp.owned_session("owned-123");
+
+    drop(cdp);
+
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), &mut peer_closed)
+            .await
+            .is_err(),
+        "dropping CDP closed the transport retained by OwnedSession"
+    );
+
+    drop(owned_session);
+    tokio::time::timeout(Duration::from_secs(2), peer_closed)
+        .await
+        .expect("dropping the final OwnedSession did not close the transport")
+        .unwrap();
+    server.await.unwrap();
 }
 
 #[tokio::test]
@@ -294,7 +441,7 @@ async fn clone_shares_connection() {
         }
     );
 
-    cdp.close().await;
+    cdp.close();
     assert!(cdp2.is_closed());
 }
 
@@ -334,7 +481,10 @@ async fn event_stream_receives_events() {
         data: String,
     }
 
-    let mut events = cdp.event_stream::<TestEvent>("Test.event");
+    let mut events = cdp.event_stream::<TestEvent>(
+        "Test.event",
+        EventBuffer::Bounded(NonZeroUsize::new(8).unwrap()),
+    );
 
     // Send a command to trigger the server to push an event
     let _ = cdp.send_raw("Trigger.event", json!({})).await;
@@ -342,9 +492,21 @@ async fn event_stream_receives_events() {
     let event = tokio::time::timeout(Duration::from_secs(2), events.next())
         .await
         .expect("timeout waiting for event")
-        .expect("stream ended");
+        .expect("stream ended")
+        .expect("event error");
 
     assert_eq!(event.data, "event_payload");
+}
+
+#[tokio::test]
+async fn event_stream_uses_explicit_result_bearing_buffer() {
+    let (addr, _server) = start_mock_server().await;
+    let url = format!("ws://127.0.0.1:{}", addr.port());
+    let cdp = CDP::connect_ws(&url).await.unwrap();
+    let events = cdp.event_stream::<Value>("Test.event", EventBuffer::Unbounded);
+
+    fn assert_result_stream(_: &impl futures::Stream<Item = Result<Value, CdpError>>) {}
+    assert_result_stream(&events);
 }
 
 #[tokio::test]
@@ -449,7 +611,7 @@ async fn concurrent_commands() {
 }
 
 #[tokio::test]
-async fn event_stream_skips_bad_deserialization() {
+async fn event_stream_keeps_running_after_decode_error() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
 
@@ -489,82 +651,30 @@ async fn event_stream_skips_bad_deserialization() {
         data: String,
     }
 
-    let mut events = cdp.event_stream::<TestEvent>("Test.event");
+    let mut events = cdp.event_stream::<TestEvent>(
+        "Test.event",
+        EventBuffer::Bounded(NonZeroUsize::new(2).unwrap()),
+    );
 
     let _ = cdp.send_raw("Trigger", json!({})).await;
 
-    // Should skip the bad event and receive the good one
+    let error = tokio::time::timeout(Duration::from_secs(2), events.next())
+        .await
+        .expect("timeout")
+        .expect("stream ended")
+        .expect_err("decode error should be visible");
+    assert!(matches!(error, CdpError::Serialization(_)));
+
     let event = tokio::time::timeout(Duration::from_secs(2), events.next())
         .await
         .expect("timeout")
-        .expect("stream ended");
-
+        .expect("stream ended")
+        .expect("valid event should follow the decode error");
     assert_eq!(event.data, "valid");
 }
 
 #[tokio::test]
-async fn event_stream_result_surfaces_deserialization_errors() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-
-    tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let ws = tokio_tungstenite::accept_async(stream).await.unwrap();
-        let (mut write, mut read) = ws.split();
-
-        use futures::SinkExt;
-        if let Some(Ok(Message::Text(text))) = read.next().await {
-            let val: Value = serde_json::from_str(&text).unwrap();
-            let id = val.get("id").and_then(|v| v.as_u64()).unwrap();
-
-            let bad_event = json!({"method": "Test.event", "params": {"wrong_field": 123}});
-            let _ = write
-                .send(Message::Text(bad_event.to_string().into()))
-                .await;
-
-            let good_event = json!({"method": "Test.event", "params": {"data": "valid"}});
-            let _ = write
-                .send(Message::Text(good_event.to_string().into()))
-                .await;
-
-            let resp = json!({"id": id, "result": {}});
-            let _ = write.send(Message::Text(resp.to_string().into())).await;
-        }
-    });
-
-    let url = format!("ws://127.0.0.1:{}", addr.port());
-    let cdp = CDP::connect_ws(&url).await.unwrap();
-
-    #[derive(Debug, Deserialize, PartialEq)]
-    struct TestEvent {
-        data: String,
-    }
-
-    let mut events = cdp.event_stream_result::<TestEvent>("Test.event");
-
-    let _ = cdp.send_raw("Trigger", json!({})).await;
-
-    let first = tokio::time::timeout(Duration::from_secs(2), events.next())
-        .await
-        .expect("timeout")
-        .expect("stream ended");
-    assert!(matches!(first, Err(CdpError::Serialization(_))));
-
-    let second = tokio::time::timeout(Duration::from_secs(2), events.next())
-        .await
-        .expect("timeout")
-        .expect("stream ended")
-        .unwrap();
-    assert_eq!(
-        second,
-        TestEvent {
-            data: "valid".into()
-        }
-    );
-}
-
-#[tokio::test]
-async fn bounded_event_stream_drop_newest_preserves_existing_buffer() {
+async fn unbounded_event_stream_retains_burst() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
 
@@ -596,32 +706,17 @@ async fn bounded_event_stream_drop_newest_preserves_existing_buffer() {
         data: String,
     }
 
-    let mut events = cdp.event_stream_result_with_policy::<TestEvent>(
-        "Test.event",
-        EventStreamPolicy::Bounded {
-            capacity: NonZeroUsize::new(1).unwrap(),
-            overflow: EventOverflowStrategy::DropNewest,
-        },
-    );
-    let stats = events.stats();
+    let mut events = cdp.event_stream::<TestEvent>("Test.event", EventBuffer::Unbounded);
 
     let _ = cdp.send_raw("Trigger", json!({})).await;
 
-    let first = tokio::time::timeout(Duration::from_secs(2), events.next())
-        .await
-        .expect("timeout")
-        .expect("stream ended")
-        .expect("event error");
-    assert_eq!(first.data, "first");
-    assert_eq!(stats.dropped_events(), 2);
-
-    match tokio::time::timeout(Duration::from_millis(200), events.next()).await {
-        Err(_) | Ok(None) => {}
-        Ok(Some(Ok(event))) => panic!(
-            "newer events should be dropped when the buffer is full, got {:?}",
-            event.data
-        ),
-        Ok(Some(Err(err))) => panic!("unexpected event error: {err}"),
+    for expected in ["first", "second", "third"] {
+        let event = tokio::time::timeout(Duration::from_secs(2), events.next())
+            .await
+            .expect("timeout")
+            .expect("stream ended")
+            .expect("event error");
+        assert_eq!(event.data, expected);
     }
 }
 
@@ -658,12 +753,9 @@ async fn bounded_event_stream_close_stream_on_overflow() {
         data: String,
     }
 
-    let mut events = cdp.event_stream_result_with_policy::<TestEvent>(
+    let mut events = cdp.event_stream::<TestEvent>(
         "Test.event",
-        EventStreamPolicy::Bounded {
-            capacity: NonZeroUsize::new(1).unwrap(),
-            overflow: EventOverflowStrategy::CloseStream,
-        },
+        EventBuffer::Bounded(NonZeroUsize::new(1).unwrap()),
     );
 
     let _ = cdp.send_raw("Trigger", json!({})).await;
@@ -685,7 +777,6 @@ async fn bounded_event_stream_close_stream_on_overflow() {
         CdpError::EventStreamOverflow {
             ref event,
             capacity: 1,
-            dropped: 1,
         } if event == "Test.event"
     ));
 
@@ -926,20 +1017,25 @@ async fn session_event_stream_filters_by_session_id() {
         data: String,
     }
 
-    let mut events = session_a.event_stream::<SessionEvent>("Test.event");
+    let mut events = session_a.event_stream::<SessionEvent>(
+        "Test.event",
+        EventBuffer::Bounded(NonZeroUsize::new(8).unwrap()),
+    );
 
     let _ = cdp.send_raw("Trigger", json!({})).await;
 
     let event1 = tokio::time::timeout(Duration::from_secs(2), events.next())
         .await
         .expect("timeout")
-        .expect("stream ended");
+        .expect("stream ended")
+        .expect("event error");
     assert_eq!(event1.data, "for-A");
 
     let event2 = tokio::time::timeout(Duration::from_secs(2), events.next())
         .await
         .expect("timeout")
-        .expect("stream ended");
+        .expect("stream ended")
+        .expect("event error");
     assert_eq!(event2.data, "for-A-again");
 }
 
@@ -1022,7 +1118,7 @@ async fn closed_waits_for_message_loop_exit_after_close_request() {
 
     let handle = tokio::spawn(async move { cdp2.closed().await });
 
-    cdp.close().await;
+    cdp.close();
     close_seen_rx.await.unwrap();
 
     assert!(
@@ -1044,7 +1140,7 @@ async fn closed_resolves_after_message_loop_exits() {
 
     let handle = tokio::spawn(async move { cdp2.closed().await });
 
-    cdp.close().await;
+    cdp.close();
     close_seen_rx.await.unwrap();
     finish_tx.send(()).unwrap();
 
@@ -1062,8 +1158,11 @@ async fn closed_returns_for_waiter_created_after_shutdown_completed() {
     let url = format!("ws://127.0.0.1:{}", addr.port());
 
     let cdp = CDP::connect_ws(&url).await.unwrap();
-    let mut events = cdp.event_stream_result::<Value>("Test.event");
-    cdp.close().await;
+    let mut events = cdp.event_stream::<Value>(
+        "Test.event",
+        EventBuffer::Bounded(NonZeroUsize::new(1).unwrap()),
+    );
+    cdp.close();
     close_seen_rx.await.unwrap();
     finish_tx.send(()).unwrap();
     server.await.unwrap();
@@ -1097,7 +1196,7 @@ async fn closed_notifies_multiple_waiters() {
         }));
     }
 
-    cdp.close().await;
+    cdp.close();
     close_seen_rx.await.unwrap();
     finish_tx.send(()).unwrap();
 
@@ -1121,7 +1220,7 @@ async fn close_reason_normal_after_client_close() {
 
     assert!(cdp.close_reason().is_none());
 
-    cdp.close().await;
+    cdp.close();
     close_seen_rx.await.unwrap();
     assert!(
         cdp.close_reason().is_none(),

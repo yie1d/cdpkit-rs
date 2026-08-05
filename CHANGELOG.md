@@ -2,10 +2,43 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-08-04
+
+### Breaking Changes
+
+- Event subscriptions now require an explicit `EventBuffer::Unbounded` or
+  `EventBuffer::Bounded(NonZeroUsize)`; every item is `Result<T, CdpError>`.
+  The only generated entry point is `Event::subscribe(target, buffer)`.
+- `CDP::close()` is synchronous initiation. Use `CDP::closed().await` when the
+  caller must wait for shutdown completion.
+- Generated domains are re-exported only at the crate root; the generated
+  `protocol` container is private. `ServiceWorker` is exposed as
+  `cdpkit::service_worker`.
+- Received and shared protocol enums preserve unknown wire values through
+  `UnknownValue(String)`; input-only enums remain closed.
+
 ### Fixed
 
 - Include both MIT and Apache-2.0 license texts in the published crate.
 - Pin protocol snapshot downloads to the documented upstream revision.
+- Shut down the connection when its final handle is dropped, remove cancelled
+  pending commands safely, and unregister dropped event listeners immediately.
+- Normalize repairable generated Rust identifiers and reject post-normalization
+  collisions with structured codegen errors.
+- Make generated Rust formatting and multi-file codegen output replacement
+  transactional, so handled failures preserve the previous checked-in output.
+- Enforce one absolute command deadline from queue admission through response,
+  and never send cancelled or expired queued commands.
+- Make shutdown independent of the command queue and finalize pending commands,
+  listeners, close reason, and completion exactly once.
+- Reject malformed or ambiguous protocol schemas instead of silently falling
+  back to `String` or `serde_json::Value`.
+- Generate nested inline enums and propagate input/output direction through the
+  complete reference graph.
+- Update both protocol snapshots and generated Rust as one recoverable,
+  cross-process-locked transaction using Rust 1.75 rustfmt.
+- Escape upstream protocol prose as valid rustdoc, including bare URLs, range
+  brackets, and angle-bracketed element names.
 - Remove stale example troubleshooting and correct historical changelog
   entries.
 

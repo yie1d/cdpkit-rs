@@ -42,8 +42,9 @@ chrome --headless --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 ## Quick Start
 
 ```rust
-use cdpkit::{CDP, page, target};
+use cdpkit::{CDP, EventBuffer, page, target};
 use futures::StreamExt;
+use std::num::NonZeroUsize;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -68,13 +69,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     page::methods::Enable::new().send(&session).await?;
 
     // Subscribe BEFORE triggering the action that produces events
-    let mut events = page::events::LoadEventFired::subscribe(&session);
+    let mut events = page::events::LoadEventFired::subscribe(
+        &session,
+        EventBuffer::Unbounded,
+    );
 
     page::methods::Navigate::new("https://rust-lang.org")
         .send(&session)
         .await?;
 
-    if let Some(event) = events.next().await {
+    if let Some(event) = events.next().await.transpose()? {
         println!("Page loaded at {}", event.timestamp);
     }
 
@@ -86,7 +90,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ```toml
 [dependencies]
-cdpkit = "0.5"
+cdpkit = "0.6"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 futures = "0.3"
 ```
@@ -100,7 +104,7 @@ futures = "0.3"
 - **Enable** — Enable a CDP domain before subscribing to its events.
 - **Event ordering** — Subscribe before triggering the action that produces an event, otherwise that event can be missed.
 - **flatten mode** — `AttachToTarget` / `SetAutoAttach` default to `flatten: true` (required for session events to work). Calling `with_flatten(false)` now fails explicitly with `CdpError::UnsupportedConfiguration(...)`.
-- **Event buffering** — `event_stream()` / generated `Event::subscribe()` stay unbounded and skip malformed payloads after logging. Bounded result streams expose `EventStreamStats::dropped_events()` for `DropNewest`; `CloseStream` yields `CdpError::EventStreamOverflow` and then ends.
+- **Event buffering** — Every event stream explicitly chooses `EventBuffer::Unbounded` or `EventBuffer::Bounded(NonZeroUsize)` and yields `Result<T, CdpError>`. A bounded overflow drains buffered items, yields one overflow error, then ends.
 - **Connection inputs** — `CDP::connect(...)` accepts only `host:port` or `http://host:port` and always requests `/json/version`. Use `CDP::connect_ws(...)` for a complete `ws://` or `wss://` DevTools URL.
 - **Connection errors** — `CdpError` has specific variants for each failure phase: `Io`, `DiscoveryTimeout`, `HandshakeTimeout`, `HttpStatus`, `InvalidDiscoveryInput`, `InvalidDiscoveryResponse`. Use `err.is_connection_failed()` or `err.is_timeout()` for broad checks.
 - **CloseReason** — `CDP::close_reason()` returns why the connection ended (`Normal` / `Remote` / `Error`). The connection is also closed automatically when all `CDP` handles are dropped.
@@ -135,38 +139,35 @@ println!("Frame ID: {}", result["frameId"]);
 
 ### Powerful Event Handling
 
-`event_stream()` and generated `Event::subscribe()` remain unbounded for backward compatibility. If your handler contains slow I/O, use `tokio::spawn` to process events off the stream loop, otherwise memory may grow unboundedly under high event rates. For high-rate streams, switch to an explicit policy.
+Every generated `Event::subscribe(target, buffer)` is result-bearing. Use `Unbounded` for lossless local delivery, or `Bounded` when a finite operation should fail explicitly rather than grow without limit.
 
 ```rust
-use cdpkit::{EventOverflowStrategy, EventStreamPolicy};
+use cdpkit::EventBuffer;
 use futures::StreamExt;
 use std::num::NonZeroUsize;
 
 // Subscribe to typed events (session-filtered)
-let mut load_events = page::events::LoadEventFired::subscribe(&session);
-let mut nav_events = page::events::FrameNavigated::subscribe(&session);
+let buffer = EventBuffer::Unbounded;
+let mut load_events = page::events::LoadEventFired::subscribe(&session, buffer);
+let mut nav_events = page::events::FrameNavigated::subscribe(&session, buffer);
 
 // Handle multiple event streams
 loop {
     tokio::select! {
-        Some(event) = load_events.next() => {
+        Some(Ok(event)) = load_events.next() => {
             println!("Page loaded at {}", event.timestamp);
         }
-        Some(event) = nav_events.next() => {
+        Some(Ok(event)) = nav_events.next() => {
             println!("Navigated to {:?}", event.frame.url);
         }
         else => break,
     }
 }
 
-let mut request_events = network::events::RequestWillBeSent::subscribe_result_with_policy(
+let mut request_events = network::events::RequestWillBeSent::subscribe(
     &session,
-    EventStreamPolicy::Bounded {
-        capacity: NonZeroUsize::new(256).unwrap(),
-        overflow: EventOverflowStrategy::DropNewest,
-    },
+    EventBuffer::Bounded(NonZeroUsize::new(256).unwrap()),
 );
-let request_stats = request_events.stats();
 
 while let Some(event) = request_events.next().await {
     match event {

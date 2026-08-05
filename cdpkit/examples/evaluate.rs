@@ -1,5 +1,5 @@
 // JavaScript evaluation example: Execute JavaScript and get results
-use cdpkit::{page, runtime, target, CDP};
+use cdpkit::{page, runtime, target, EventBuffer, CDP};
 use futures::StreamExt;
 
 #[tokio::main]
@@ -23,11 +23,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     runtime::methods::Enable::new().send(&session).await?;
 
     // Navigate and wait for load
-    let mut events = page::events::LoadEventFired::subscribe(&session);
+    let buffer = EventBuffer::Unbounded;
+    let mut events = page::events::LoadEventFired::subscribe(&session, buffer);
     page::methods::Navigate::new("https://example.com")
         .send(&session)
         .await?;
-    events.next().await;
+    events.next().await.transpose()?;
     println!("Page loaded");
 
     // Execute JavaScript to get page title

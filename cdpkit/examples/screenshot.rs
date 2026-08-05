@@ -1,5 +1,5 @@
 // Screenshot example: Capture page screenshot
-use cdpkit::{page, target, CDP};
+use cdpkit::{page, target, EventBuffer, CDP};
 use futures::StreamExt;
 
 #[tokio::main]
@@ -22,12 +22,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     page::methods::Enable::new().send(&session).await?;
 
     // Navigate and wait for load
-    let mut events = page::events::LoadEventFired::subscribe(&session);
+    let buffer = EventBuffer::Unbounded;
+    let mut events = page::events::LoadEventFired::subscribe(&session, buffer);
     println!("Navigating to https://example.com");
     page::methods::Navigate::new("https://example.com")
         .send(&session)
         .await?;
-    events.next().await;
+    events.next().await.transpose()?;
     println!("Page loaded");
 
     // Wait a bit for rendering
@@ -36,7 +37,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Capture screenshot
     println!("Capturing screenshot...");
     let result = page::methods::CaptureScreenshot::new()
-        .with_format("png")
+        .with_format(page::types::CaptureScreenshotFormat::Png)
         .send(&session)
         .await?;
 

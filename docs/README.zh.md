@@ -46,7 +46,7 @@ chrome --headless --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 - **Enable** — CDP 要求先启用域（如 `page::methods::Enable`）才能接收该域的事件。
 - **flatten 模式** — `AttachToTarget` / `SetAutoAttach` 默认 `flatten: true`（session 事件正常工作的前提）。现在显式传 `with_flatten(false)` 会直接返回 `CdpError::UnsupportedConfiguration(...)`，不再静默创建本库不支持的 non-flatten session。
 - **事件订阅顺序** — 必须在触发动作之前订阅事件，否则事件可能丢失。
-- **事件通道** — `event_stream()` / 生成的 `Event::subscribe()` 默认保持无界并在日志后跳过反序列化失败的事件。bounded result stream 可通过 `EventStreamStats::dropped_events()` 查询 `DropNewest` 丢弃数；`CloseStream` 会返回一次 `CdpError::EventStreamOverflow` 后结束。
+- **事件通道** — 每个订阅都显式选择 `EventBuffer::Unbounded` 或 `EventBuffer::Bounded(NonZeroUsize)`，并产生 `Result<T, CdpError>`。有界流溢出时会先交付已有缓冲项，再返回一次 `CdpError::EventStreamOverflow` 并结束。
 - **连接输入** — `CDP::connect(...)` 只接受 `host:port` 或 `http://host:port` 并固定请求 `/json/version`。完整的 `ws://` 或 `wss://` DevTools URL 必须传给 `CDP::connect_ws(...)`。
 - **连接错误** — `CdpError` 针对每个失败阶段有专用变体：`Io`、`DiscoveryTimeout`、`HandshakeTimeout`、`HttpStatus`、`InvalidDiscoveryInput`、`InvalidDiscoveryResponse`。可用 `err.is_connection_failed()` 或 `err.is_timeout()` 做宽泛判断。
 - **CloseReason** — `CDP::close_reason()` 返回连接关闭原因（`Normal` / `Remote` / `Error`）。所有 `CDP` handle drop 后连接会自动关闭。
@@ -55,8 +55,9 @@ chrome --headless --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 ## 快速开始
 
 ```rust
-use cdpkit::{CDP, page, target};
+use cdpkit::{CDP, EventBuffer, page, target};
 use futures::StreamExt;
+use std::num::NonZeroUsize;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -81,14 +82,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     page::methods::Enable::new().send(&session).await?;
 
     // 先订阅事件，再触发产生事件的操作
-    let mut events = page::events::LoadEventFired::subscribe(&session);
+    let mut events = page::events::LoadEventFired::subscribe(
+        &session,
+        EventBuffer::Unbounded,
+    );
 
     page::methods::Navigate::new("https://rust-lang.org")
         .send(&session)
         .await?;
 
     // 等待事件
-    if let Some(event) = events.next().await {
+    if let Some(event) = events.next().await.transpose()? {
         println!("页面加载完成，时间戳: {}", event.timestamp);
     }
 
@@ -100,7 +104,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ```toml
 [dependencies]
-cdpkit = "0.5"
+cdpkit = "0.6"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 futures = "0.3"
 ```
@@ -190,21 +194,22 @@ println!("Frame ID: {}", result["frameId"]);
 基于 Rust Stream 的事件系统，支持组合、过滤和多路复用：
 
 ```rust
-use cdpkit::{EventOverflowStrategy, EventStreamPolicy};
+use cdpkit::EventBuffer;
 use futures::StreamExt;
 use std::num::NonZeroUsize;
 
 // 订阅类型化事件（按 session 过滤）
-let mut load_events = page::events::LoadEventFired::subscribe(&session);
-let mut nav_events = page::events::FrameNavigated::subscribe(&session);
+let buffer = EventBuffer::Unbounded;
+let mut load_events = page::events::LoadEventFired::subscribe(&session, buffer);
+let mut nav_events = page::events::FrameNavigated::subscribe(&session, buffer);
 
 // 使用 tokio::select! 处理多个事件流
 loop {
     tokio::select! {
-        Some(event) = load_events.next() => {
+        Some(Ok(event)) = load_events.next() => {
             println!("页面加载: {}", event.timestamp);
         }
-        Some(event) = nav_events.next() => {
+        Some(Ok(event)) = nav_events.next() => {
             println!("导航到: {:?}", event.frame.url);
         }
         else => break,
@@ -212,19 +217,15 @@ loop {
 }
 
 // 或按事件名动态订阅
-let mut requests = cdp.event_stream::<serde_json::Value>("Network.requestWillBeSent");
+let mut requests = cdp.event_stream::<serde_json::Value>("Network.requestWillBeSent", buffer);
 while let Some(event) = requests.next().await {
-    println!("请求: {}", event["request"]["url"]);
+    println!("请求: {}", event?["request"]["url"]);
 }
 
-let mut request_events = network::events::RequestWillBeSent::subscribe_result_with_policy(
+let mut request_events = network::events::RequestWillBeSent::subscribe(
     &session,
-    EventStreamPolicy::Bounded {
-        capacity: NonZeroUsize::new(256).unwrap(),
-        overflow: EventOverflowStrategy::DropNewest,
-    },
+    EventBuffer::Bounded(NonZeroUsize::new(256).unwrap()),
 );
-let request_stats = request_events.stats();
 
 while let Some(event) = request_events.next().await {
     match event {
@@ -232,7 +233,6 @@ while let Some(event) = request_events.next().await {
         Err(err) => eprintln!("事件反序列化失败: {err}"),
     }
 }
-println!("已丢弃事件数：{}", request_stats.dropped_events());
 ```
 
 ### 编译时类型安全

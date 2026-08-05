@@ -1,21 +1,22 @@
-use heck::ToSnakeCase;
-use serde::Deserialize;
-use std::collections::HashMap;
+use serde::{de, Deserialize, Deserializer};
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct Protocol {
+#[serde(deny_unknown_fields)]
+pub(crate) struct Protocol {
     pub version: Version,
     pub domains: Vec<Domain>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct Version {
+#[serde(deny_unknown_fields)]
+pub(crate) struct Version {
     pub major: String,
     pub minor: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct Domain {
+#[serde(deny_unknown_fields)]
+pub(crate) struct Domain {
     pub domain: String,
     #[serde(default)]
     pub description: Option<String>,
@@ -34,7 +35,8 @@ pub struct Domain {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct TypeDef {
+#[serde(deny_unknown_fields)]
+pub(crate) struct TypeDef {
     pub id: String,
     #[serde(default)]
     pub description: Option<String>,
@@ -54,10 +56,13 @@ pub struct TypeDef {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct Command {
+#[serde(deny_unknown_fields)]
+pub(crate) struct Command {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub redirect: Option<String>,
     #[serde(default)]
     pub experimental: bool,
     #[serde(default)]
@@ -69,7 +74,8 @@ pub struct Command {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct Event {
+#[serde(deny_unknown_fields)]
+pub(crate) struct Event {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
@@ -81,92 +87,111 @@ pub struct Event {
     pub parameters: Vec<Property>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct Property {
+#[derive(Debug, Clone)]
+pub(crate) struct Property {
     pub name: String,
-    #[serde(default)]
     pub description: Option<String>,
-    #[serde(default)]
     pub optional: bool,
-    #[serde(default)]
     pub experimental: bool,
-    #[serde(default)]
     pub deprecated: bool,
-    #[serde(flatten)]
     pub type_ref: TypeRef,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(untagged)]
-pub enum TypeRef {
+#[derive(Debug, Clone)]
+pub(crate) enum TypeRef {
     Simple {
-        #[serde(rename = "type")]
         type_: String,
-        #[serde(default)]
         items: Option<Box<TypeRef>>,
+        enum_: Vec<String>,
     },
     Ref {
-        #[serde(rename = "$ref")]
         ref_: String,
     },
 }
 
-impl TypeRef {
-    /// Generate Rust type reference.
-    /// `from_types_submod`: true when generating code inside the `types` submodule (same-domain refs are plain names),
-    /// false when generating inside `methods`/`events` submodules (same-domain refs need `types::` prefix).
-    #[allow(clippy::only_used_in_recursion)]
-    pub fn to_rust_type(
-        &self,
-        domain: &str,
-        all_types: &HashMap<String, String>,
-        from_types_submod: bool,
-    ) -> String {
-        match self {
-            TypeRef::Simple { type_, items } => match type_.as_str() {
-                "string" => "String".to_string(),
-                "integer" => "i64".to_string(),
-                "number" => "f64".to_string(),
-                "boolean" => "bool".to_string(),
-                "array" => {
-                    if let Some(items) = items {
-                        format!(
-                            "Vec<{}>",
-                            items.to_rust_type(domain, all_types, from_types_submod)
-                        )
-                    } else {
-                        "Vec<serde_json::Value>".to_string()
-                    }
-                }
-                "object" => "serde_json::Value".to_string(),
-                "any" => "serde_json::Value".to_string(),
-                _ => "serde_json::Value".to_string(),
-            },
-            TypeRef::Ref { ref_ } => {
-                if ref_.contains('.') {
-                    // Cross-domain reference: always domain::types::Type
-                    let parts: Vec<&str> = ref_.split('.').collect();
-                    let domain_name = normalize_domain_name(&parts[0].to_snake_case());
-                    format!("{}::types::{}", domain_name, parts[1])
-                } else if from_types_submod {
-                    // Same domain, inside types submodule: plain name
-                    ref_.clone()
-                } else {
-                    // Same domain, inside methods/events submodule: types::Type
-                    format!("types::{}", ref_)
-                }
-            }
-        }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawProperty {
+    name: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    optional: bool,
+    #[serde(default)]
+    experimental: bool,
+    #[serde(default)]
+    deprecated: bool,
+    #[serde(default, rename = "type")]
+    type_: Option<String>,
+    #[serde(default, rename = "$ref")]
+    ref_: Option<String>,
+    #[serde(default)]
+    items: Option<Box<TypeRef>>,
+    #[serde(default, rename = "enum")]
+    enum_: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTypeRef {
+    #[serde(default, rename = "type")]
+    type_: Option<String>,
+    #[serde(default, rename = "$ref")]
+    ref_: Option<String>,
+    #[serde(default)]
+    items: Option<Box<TypeRef>>,
+    #[serde(default, rename = "enum")]
+    enum_: Option<Vec<String>>,
+}
+
+impl<'de> Deserialize<'de> for Property {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = RawProperty::deserialize(deserializer)?;
+        let type_ref = decode_type_ref(raw.type_, raw.ref_, raw.items, raw.enum_)?;
+        Ok(Self {
+            name: raw.name,
+            description: raw.description,
+            optional: raw.optional,
+            experimental: raw.experimental,
+            deprecated: raw.deprecated,
+            type_ref,
+        })
     }
 }
 
-pub fn normalize_domain_name(name: &str) -> String {
-    let mut s = name.to_string();
-    if s.contains("_d_o_m_") {
-        s = s.replace("_d_o_m_", "_dom_");
+impl<'de> Deserialize<'de> for TypeRef {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = RawTypeRef::deserialize(deserializer)?;
+        decode_type_ref(raw.type_, raw.ref_, raw.items, raw.enum_)
     }
-    if s == "service_worker" {
-        s = "serviceworker".to_string();
+}
+
+fn decode_type_ref<E>(
+    type_: Option<String>,
+    ref_: Option<String>,
+    items: Option<Box<TypeRef>>,
+    enum_: Option<Vec<String>>,
+) -> Result<TypeRef, E>
+where
+    E: de::Error,
+{
+    match (type_, ref_) {
+        (Some(type_), None) => Ok(TypeRef::Simple {
+            type_,
+            items,
+            enum_: enum_.unwrap_or_default(),
+        }),
+        (None, Some(ref_)) if items.is_none() && enum_.is_none() => Ok(TypeRef::Ref { ref_ }),
+        (Some(_), Some(_)) => Err(E::custom("schema cannot contain both `type` and `$ref`")),
+        (None, Some(_)) => Err(E::custom("`$ref` schema cannot contain `items` or `enum`")),
+        (None, None) => Err(E::custom(
+            "schema must contain exactly one of `type` or `$ref`",
+        )),
     }
-    s
 }
