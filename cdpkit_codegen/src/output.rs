@@ -1089,7 +1089,7 @@ mod review_tests {
         let path = directory.join("non-utf8.cmd");
         fs::write(
             &path,
-            "@echo off\r\npowershell.exe -NoProfile -Command \"$stdout = [Console]::OpenStandardOutput(); $stdout.WriteByte(255)\"\r\n",
+            "@echo off\r\npowershell.exe -NoProfile -Command \"$null = [Console]::In.ReadToEnd(); $stdout = [Console]::OpenStandardOutput(); $stdout.WriteByte(255)\"\r\n",
         )
         .unwrap();
         path
@@ -1100,7 +1100,7 @@ mod review_tests {
         use std::os::unix::fs::PermissionsExt;
 
         let path = directory.join("non-utf8.sh");
-        fs::write(&path, "#!/bin/sh\nprintf '\\377'").unwrap();
+        fs::write(&path, "#!/bin/sh\ncat >/dev/null\nprintf '\\377'").unwrap();
         let mut permissions = fs::metadata(&path).unwrap().permissions();
         permissions.set_mode(0o755);
         fs::set_permissions(&path, permissions).unwrap();
@@ -1167,9 +1167,10 @@ mod review_tests {
     fn rustfmt_stdout_must_be_utf8() {
         let directory = tempfile::tempdir().unwrap();
         let program = write_non_utf8_program(directory.path());
+        let source = "x".repeat(1024 * 1024);
 
-        let error = format_with(&program, "fn main() {}")
-            .expect_err("non-UTF-8 formatter output must fail");
+        let error =
+            format_with(&program, &source).expect_err("non-UTF-8 formatter output must fail");
 
         assert!(matches!(error, OutputError::RustfmtUtf8 { .. }));
     }
