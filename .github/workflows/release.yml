@@ -104,7 +104,43 @@ jobs:
       - name: Cache
         uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2
 
+      - name: Check whether crate version is already published
+        id: crate
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          STATUS="$(curl \
+            --silent \
+            --show-error \
+            --retry 3 \
+            --retry-all-errors \
+            --connect-timeout 10 \
+            --max-time 30 \
+            --output /dev/null \
+            --write-out '%{http_code}' \
+            --user-agent 'cdpkit-release-workflow' \
+            "https://crates.io/api/v1/crates/cdpkit/$VERSION")"
+
+          case "$STATUS" in
+            200)
+              echo "published=true" >> "$GITHUB_OUTPUT"
+              echo "cdpkit $VERSION is already published; skipping cargo publish"
+              ;;
+            404)
+              echo "published=false" >> "$GITHUB_OUTPUT"
+              echo "cdpkit $VERSION is not published yet"
+              ;;
+            *)
+              echo "::error::Unexpected crates.io response status: $STATUS"
+              exit 1
+              ;;
+          esac
+
       - name: Publish
+        if: steps.crate.outputs.published != 'true'
         run: cargo publish -p cdpkit --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
