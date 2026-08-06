@@ -43,9 +43,9 @@ chrome --headless --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 - **Session** — 页面级别会话，绑定到特定标签页。用于页面命令（导航、DOM、网络）。
 - **OwnedSession** — 与 `Session` 类似但拥有连接（`Send + 'static`）。需要在 `tokio::spawn` 中使用时，用 `cdp.owned_session(id)` 创建。
 - **Sender trait** — `CDP` 和 `Session` 都实现了 `Sender`。传 `&cdp` 执行浏览器命令，传 `&session` 执行页面命令。
-- **Enable** — CDP 要求先启用域（如 `page::methods::Enable`）才能接收该域的事件。
+- **Enable** — 必须启用域（如 `page::methods::Enable`），该域才会交付事件。
 - **flatten 模式** — `AttachToTarget` / `SetAutoAttach` 默认 `flatten: true`（session 事件正常工作的前提）。现在显式传 `with_flatten(false)` 会直接返回 `CdpError::UnsupportedConfiguration(...)`，不再静默创建本库不支持的 non-flatten session。
-- **事件订阅顺序** — 必须在触发动作之前订阅事件，否则事件可能丢失。
+- **事件订阅顺序** — 必须先订阅，再启用域或触发其他会产生事件的动作，否则事件可能丢失。
 - **事件通道** — 每个订阅都显式选择 `EventBuffer::Unbounded` 或 `EventBuffer::Bounded(NonZeroUsize)`，并产生 `Result<T, CdpError>`。有界流溢出时会先交付已有缓冲项，再返回一次 `CdpError::EventStreamOverflow` 并结束。
 - **连接输入** — `CDP::connect(...)` 只接受 `host:port` 或 `http://host:port` 并固定请求 `/json/version`。Discovery 响应必须有且仅有一个合法的 `Content-Length`，不接受 transfer encoding 或歧义分帧。完整 `ws://` DevTools URL 使用 `CDP::connect_ws(...)`；不支持 `wss://`。
 - **连接错误** — `CdpError` 分别表达连接、discovery 和畸形 CDP 消息。CDP 命令错误会完整保留上游 `code`、`message` 和可选 `data`。
@@ -77,14 +77,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 创建 session 用于页面级别命令
     let session = cdp.session(attach.session_id);
 
-    // 启用页面域（页面级别 → 传 &session）
-    page::methods::Enable::new().send(&session).await?;
-
-    // 先订阅事件，再触发产生事件的操作
+    // 先订阅，再启用域或触发其他会产生事件的操作
     let mut events = page::events::LoadEventFired::subscribe(
         &session,
         EventBuffer::Unbounded,
     );
+    page::methods::Enable::new().send(&session).await?;
 
     page::methods::Navigate::new("https://rust-lang.org")
         .send(&session)

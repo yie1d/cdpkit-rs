@@ -24,15 +24,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?;
         let session = cdp.session(attach.session_id);
 
-        // Enable domains
-        page::methods::Enable::new().send(&session).await?;
-        network::methods::Enable::new().send(&session).await?;
-
-        // Subscribe to network events (session-filtered)
+        // Subscribe before enabling domains so enable-time events cannot be missed
         let buffer = EventBuffer::Unbounded;
         let mut request_events = network::events::RequestWillBeSent::subscribe(&session, buffer);
         let mut response_events = network::events::ResponseReceived::subscribe(&session, buffer);
         let mut load_events = page::events::LoadEventFired::subscribe(&session, buffer);
+        page::methods::Enable::new().send(&session).await?;
+        network::methods::Enable::new().send(&session).await?;
 
         // Navigate
         println!("Navigating to https://example.com");

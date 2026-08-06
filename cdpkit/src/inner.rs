@@ -104,6 +104,99 @@ struct ConnectionTask {
     shared: Arc<SharedConnectionState>,
 }
 
+enum ConnectionInput {
+    Incoming(Option<Result<Message, tokio_tungstenite::tungstenite::Error>>),
+    Outgoing(Option<QueuedCommand>),
+}
+
+enum IncomingMessage {
+    Response {
+        id: u64,
+        result: Result<Value, CdpError>,
+    },
+    Event {
+        method: String,
+        params: Value,
+        session_id: Option<String>,
+    },
+}
+
+fn parse_incoming_message(value: Value) -> Result<IncomingMessage, String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "CDP message must be a JSON object".to_string())?;
+    let id = object.get("id");
+    let method = object.get("method");
+
+    if id.is_some() && method.is_some() {
+        return Err("CDP message cannot contain both `id` and `method`".to_string());
+    }
+
+    let session_id = match object.get("sessionId") {
+        Some(Value::String(session_id)) => Some(session_id.clone()),
+        Some(_) => return Err("CDP `sessionId` must be a string".to_string()),
+        None => None,
+    };
+
+    if let Some(id) = id {
+        let id = id
+            .as_u64()
+            .ok_or_else(|| "CDP response `id` must be an unsigned integer".to_string())?;
+        let result = object.get("result");
+        let error = object.get("error");
+        return match (result, error) {
+            (Some(result), None) => Ok(IncomingMessage::Response {
+                id,
+                result: Ok(result.clone()),
+            }),
+            (None, Some(error)) => {
+                let error = error
+                    .as_object()
+                    .ok_or_else(|| "CDP response `error` must be an object".to_string())?;
+                let code = error
+                    .get("code")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "CDP response `error.code` must be an integer".to_string())?;
+                let message = error
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "CDP response `error.message` must be a string".to_string())?
+                    .to_string();
+                Ok(IncomingMessage::Response {
+                    id,
+                    result: Err(CdpError::Protocol {
+                        code,
+                        message,
+                        data: error.get("data").cloned(),
+                    }),
+                })
+            }
+            (Some(_), Some(_)) => {
+                Err("CDP response must contain exactly one of `result` or `error`".to_string())
+            }
+            (None, None) => {
+                Err("CDP response must contain exactly one of `result` or `error`".to_string())
+            }
+        };
+    }
+
+    if let Some(method) = method {
+        if object.contains_key("result") || object.contains_key("error") {
+            return Err("CDP event cannot contain response fields `result` or `error`".to_string());
+        }
+        let method = method
+            .as_str()
+            .ok_or_else(|| "CDP event `method` must be a string".to_string())?;
+        return Ok(IncomingMessage::Event {
+            method: method.to_string(),
+            params: object.get("params").cloned().unwrap_or(Value::Null),
+            session_id,
+        });
+    }
+
+    Err("CDP message must contain either `id` or `method`".to_string())
+}
+
 impl CDPInner {
     pub async fn connect(url: &str, connect_timeout: Duration) -> Result<Arc<Self>, CdpError> {
         info!("Connecting to CDP at {}", url);
@@ -347,90 +440,103 @@ impl ConnectionTask {
 
             let shutdown = self.shared.shutdown_notify.notified();
             tokio::pin!(shutdown);
-            tokio::select! {
+            let input = tokio::select! {
                 biased;
                 _ = &mut shutdown => {
                     break graceful_shutdown(&mut ws).await;
                 }
-                msg = ws.next() => {
-                    match msg {
-                        Some(Ok(Message::Text(text))) => {
-                            trace!("Received message: {}", text);
-                            match serde_json::from_str::<Value>(&text) {
-                                Ok(value) => self.handle_message(value),
-                                Err(error) => {
-                                    let detail = error.to_string();
-                                    warn!(error = %detail, "Failed to parse CDP message as JSON");
+                input = async {
+                    tokio::select! {
+                        msg = ws.next() => ConnectionInput::Incoming(msg),
+                        msg = rx.recv() => ConnectionInput::Outgoing(msg),
+                    }
+                } => input,
+            };
+
+            match input {
+                ConnectionInput::Incoming(msg) => match msg {
+                    Some(Ok(Message::Text(text))) => {
+                        trace!("Received message: {}", text);
+                        match serde_json::from_str::<Value>(&text) {
+                            Ok(value) => {
+                                if let Err(detail) = self.handle_message(value) {
+                                    warn!(error = %detail, "Received invalid CDP message");
                                     self.shared.fail_all_invalid_protocol(&detail);
                                     break crate::CloseReason::Error(format!(
                                         "invalid CDP protocol message: {detail}"
                                     ));
                                 }
                             }
+                            Err(error) => {
+                                let detail = error.to_string();
+                                warn!(error = %detail, "Failed to parse CDP message as JSON");
+                                self.shared.fail_all_invalid_protocol(&detail);
+                                break crate::CloseReason::Error(format!(
+                                    "invalid CDP protocol message: {detail}"
+                                ));
+                            }
                         }
-                        Some(Ok(Message::Close(frame))) => {
-                            info!("WebSocket closed: {:?}", frame);
-                            break crate::CloseReason::Remote;
-                        }
-                        None => {
-                            warn!("WebSocket stream ended");
-                            break crate::CloseReason::Remote;
-                        }
-                        Some(Err(e)) => {
-                            error!("WebSocket error: {}", e);
-                            break crate::CloseReason::Error(e.to_string());
-                        }
-                        _ => {}
                     }
-                }
-                msg = rx.recv() => {
-                    match msg {
-                        Some(command) => {
-                            if !self.shared.command_is_live(command.id) {
-                                continue;
-                            }
-                            if tokio::time::Instant::now() >= command.deadline {
-                                self.shared.fail_command(command.id, CdpError::Timeout);
-                                continue;
-                            }
-                            if self.shared.shutdown_requested.load(Ordering::Acquire) {
-                                break graceful_shutdown(&mut ws).await;
-                            }
+                    Some(Ok(Message::Close(frame))) => {
+                        info!("WebSocket closed: {:?}", frame);
+                        break crate::CloseReason::Remote;
+                    }
+                    None => {
+                        warn!("WebSocket stream ended");
+                        break crate::CloseReason::Remote;
+                    }
+                    Some(Err(e)) => {
+                        error!("WebSocket error: {}", e);
+                        break crate::CloseReason::Error(e.to_string());
+                    }
+                    _ => {}
+                },
+                ConnectionInput::Outgoing(msg) => match msg {
+                    Some(command) => {
+                        if !self.shared.command_is_live(command.id) {
+                            continue;
+                        }
+                        if tokio::time::Instant::now() >= command.deadline {
+                            self.shared.fail_command(command.id, CdpError::Timeout);
+                            continue;
+                        }
+                        if self.shared.shutdown_requested.load(Ordering::Acquire) {
+                            break graceful_shutdown(&mut ws).await;
+                        }
 
-                            let QueuedCommand {
-                                id,
-                                message,
-                                deadline,
-                            } = command;
-                            tokio::select! {
-                                biased;
-                                _ = &mut shutdown => {
-                                    debug!("Shutdown interrupted an active WebSocket write");
-                                    break 'connection crate::CloseReason::Normal;
-                                }
-                                result = tokio::time::timeout_at(deadline, ws.send(message)) => {
-                                    match result {
-                                        Ok(Ok(())) => {}
-                                        Ok(Err(error)) => {
-                                            error!("Failed to send message: {}", error);
-                                            break 'connection crate::CloseReason::Error(error.to_string());
-                                        }
-                                        Err(_) => {
-                                            self.shared.fail_command(id, CdpError::Timeout);
-                                            break 'connection crate::CloseReason::Error(
-                                                "command write deadline exceeded".into()
-                                            );
-                                        }
+                        let QueuedCommand {
+                            id,
+                            message,
+                            deadline,
+                        } = command;
+                        tokio::select! {
+                            biased;
+                            _ = &mut shutdown => {
+                                debug!("Shutdown interrupted an active WebSocket write");
+                                break 'connection crate::CloseReason::Normal;
+                            }
+                            result = tokio::time::timeout_at(deadline, ws.send(message)) => {
+                                match result {
+                                    Ok(Ok(())) => {}
+                                    Ok(Err(error)) => {
+                                        error!("Failed to send message: {}", error);
+                                        break 'connection crate::CloseReason::Error(error.to_string());
+                                    }
+                                    Err(_) => {
+                                        self.shared.fail_command(id, CdpError::Timeout);
+                                        break 'connection crate::CloseReason::Error(
+                                            "command write deadline exceeded".into()
+                                        );
                                     }
                                 }
                             }
                         }
-                        None => {
-                            debug!("All senders dropped, shutting down");
-                            break graceful_shutdown(&mut ws).await;
-                        }
                     }
-                }
+                    None => {
+                        debug!("All senders dropped, shutting down");
+                        break graceful_shutdown(&mut ws).await;
+                    }
+                },
             }
         };
 
@@ -438,50 +544,43 @@ impl ConnectionTask {
         self.shared.finalize(exit_reason);
     }
 
-    fn handle_message(&self, value: Value) {
-        if let Some(id) = value.get("id").and_then(|v| v.as_u64()) {
-            let response_sender = {
-                let mut pending = lock_pending(&self.shared.pending);
-                pending.entries.remove(&id)
-            };
-            if let Some(tx) = response_sender {
-                if let Some(error) = value.get("error") {
-                    let code = error.get("code").and_then(|v| v.as_i64()).unwrap_or(-1);
-                    let message = error
-                        .get("message")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("Unknown error")
-                        .to_string();
-                    let data = error.get("data").cloned();
-                    warn!(id = id, code = code, message = %message, "Command failed");
-                    let _ = tx.send(Err(CdpError::Protocol {
-                        code,
-                        message,
-                        data,
-                    }));
+    fn handle_message(&self, value: Value) -> Result<(), String> {
+        match parse_incoming_message(value)? {
+            IncomingMessage::Response { id, result } => {
+                let response_sender = {
+                    let mut pending = lock_pending(&self.shared.pending);
+                    pending.entries.remove(&id)
+                };
+                if let Some(tx) = response_sender {
+                    match &result {
+                        Ok(_) => trace!(id = id, "Command succeeded"),
+                        Err(CdpError::Protocol { code, message, .. }) => {
+                            warn!(id = id, code = code, message = %message, "Command failed");
+                        }
+                        Err(_) => unreachable!("parsed response errors are protocol errors"),
+                    }
+                    let _ = tx.send(result);
                 } else {
-                    let result = value.get("result").cloned().unwrap_or(Value::Null);
-                    trace!(id = id, "Command succeeded");
-                    let _ = tx.send(Ok(result));
+                    warn!(id = id, "Received response for unknown command ID");
                 }
-            } else {
-                warn!(id = id, "Received response for unknown command ID");
             }
-        } else if let Some(method) = value.get("method").and_then(|v| v.as_str()) {
-            let params = value.get("params").cloned().unwrap_or(Value::Null);
-            let session_id = value.get("sessionId").and_then(|v| v.as_str());
-            trace!(event = method, "Dispatching event");
-            self.shared
-                .event_listeners
-                .write()
-                .unwrap_or_else(|e| {
-                    warn!("EventListeners RwLock was poisoned, recovering");
-                    e.into_inner()
-                })
-                .dispatch(method, session_id, Arc::new(params));
-        } else {
-            warn!("Received message without id or method: {}", value);
+            IncomingMessage::Event {
+                method,
+                params,
+                session_id,
+            } => {
+                trace!(event = method, "Dispatching event");
+                self.shared
+                    .event_listeners
+                    .write()
+                    .unwrap_or_else(|e| {
+                        warn!("EventListeners RwLock was poisoned, recovering");
+                        e.into_inner()
+                    })
+                    .dispatch(&method, session_id.as_deref(), Arc::new(params));
+            }
         }
+        Ok(())
     }
 }
 
@@ -587,6 +686,7 @@ impl SharedConnectionState {
 mod tests {
     use super::*;
     use futures::{Sink, SinkExt, StreamExt};
+    use std::sync::atomic::AtomicUsize;
     use std::task::{Context, Poll};
     use tokio::net::TcpListener;
     use tokio::sync::oneshot;
@@ -599,6 +699,13 @@ mod tests {
 
     struct RecordingWebSocket {
         sent: Arc<Mutex<Vec<Message>>>,
+    }
+
+    struct AlwaysReadableWebSocket {
+        sent: Arc<Mutex<Vec<Message>>>,
+        remaining_reads: usize,
+        reads: Arc<AtomicUsize>,
+        reads_before_send: Arc<AtomicUsize>,
     }
 
     impl Stream for PendingWebSocket {
@@ -719,6 +826,56 @@ mod tests {
         }
     }
 
+    impl Stream for AlwaysReadableWebSocket {
+        type Item = Result<Message, tokio_tungstenite::tungstenite::Error>;
+
+        fn poll_next(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            if self.remaining_reads == 0 {
+                return Poll::Pending;
+            }
+            self.remaining_reads -= 1;
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            Poll::Ready(Some(Ok(Message::Text(
+                r#"{"method":"Test.event","params":{}}"#.into(),
+            ))))
+        }
+    }
+
+    impl Sink<Message> for AlwaysReadableWebSocket {
+        type Error = tokio_tungstenite::tungstenite::Error;
+
+        fn poll_ready(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn start_send(self: Pin<&mut Self>, item: Message) -> Result<(), Self::Error> {
+            self.reads_before_send
+                .store(self.reads.load(Ordering::Relaxed), Ordering::Relaxed);
+            self.sent
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .push(item);
+            Ok(())
+        }
+
+        fn poll_flush(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_close(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
     async fn wait_for_pending_len(inner: &CDPInner, expected: usize) {
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
@@ -730,6 +887,87 @@ mod tests {
         })
         .await
         .unwrap_or_else(|_| panic!("pending requests did not reach length {expected}"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn continuously_readable_transport_does_not_starve_queued_commands() {
+        let (close_complete, close_complete_rx) = watch::channel(false);
+        let shared = Arc::new(SharedConnectionState {
+            pending: Arc::new(Mutex::new(PendingRequests::default())),
+            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
+            shutdown_requested: AtomicBool::new(false),
+            shutdown_notify: Notify::new(),
+            finalized: AtomicBool::new(false),
+            close_complete,
+            _close_complete_rx: close_complete_rx,
+            command_timeout: Mutex::new(DEFAULT_COMMAND_TIMEOUT),
+            close_reason: Mutex::new(None),
+        });
+        let (response_tx, _response_rx) = oneshot::channel();
+        lock_pending(&shared.pending).entries.insert(1, response_tx);
+
+        let (command_tx, command_rx) = mpsc::channel(1);
+        command_tx
+            .send(QueuedCommand {
+                id: 1,
+                message: Message::Text("queued-command".into()),
+                deadline: tokio::time::Instant::now() + Duration::from_secs(1),
+            })
+            .await
+            .unwrap();
+
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let reads = Arc::new(AtomicUsize::new(0));
+        let reads_before_send = Arc::new(AtomicUsize::new(usize::MAX));
+        let task = tokio::spawn({
+            let shared = Arc::clone(&shared);
+            let sent = Arc::clone(&sent);
+            let reads = Arc::clone(&reads);
+            let reads_before_send = Arc::clone(&reads_before_send);
+            async move {
+                ConnectionTask { shared }
+                    .run(
+                        AlwaysReadableWebSocket {
+                            sent,
+                            remaining_reads: 10_000,
+                            reads,
+                            reads_before_send,
+                        },
+                        command_rx,
+                    )
+                    .await;
+            }
+        });
+
+        let command_was_sent = tokio::time::timeout(Duration::from_millis(250), async {
+            loop {
+                if !sent
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .is_empty()
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .is_ok();
+
+        shared.request_shutdown();
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("connection task did not stop")
+            .unwrap();
+        assert!(
+            command_was_sent,
+            "continuously readable transport starved the command queue"
+        );
+        assert!(
+            reads_before_send.load(Ordering::Relaxed) < 64,
+            "command queue was serviced only after {} inbound messages",
+            reads_before_send.load(Ordering::Relaxed)
+        );
     }
 
     #[tokio::test]

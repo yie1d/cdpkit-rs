@@ -79,14 +79,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Create a session for page-level commands
     let session = cdp.session(attach.session_id);
 
-    // Enable page domain and navigate (page-level → pass &session)
-    page::methods::Enable::new().send(&session).await?;
-
-    // Subscribe BEFORE triggering the action that produces events
+    // Subscribe before enabling the domain or triggering an event-producing action
     let mut events = page::events::LoadEventFired::subscribe(
         &session,
         EventBuffer::Unbounded,
     );
+    page::methods::Enable::new().send(&session).await?;
 
     page::methods::Navigate::new("https://rust-lang.org")
         .send(&session)

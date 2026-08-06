@@ -64,14 +64,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Create a session for page-level commands
     let session = cdp.session(attach.session_id);
 
-    // Enable page domain
-    page::methods::Enable::new().send(&session).await?;
-
-    // Subscribe BEFORE triggering the action that produces events
+    // Subscribe before enabling the domain or triggering an event-producing action
     let mut events = page::events::LoadEventFired::subscribe(
         &session,
         EventBuffer::Unbounded,
     );
+    page::methods::Enable::new().send(&session).await?;
 
     page::methods::Navigate::new("https://rust-lang.org")
         .send(&session)
@@ -100,8 +98,8 @@ futures = "0.3"
 - **Session** — A page-level handle bound to one attached target. Use it for page, DOM, runtime, and network commands.
 - **OwnedSession** — An owned session handle suitable for `tokio::spawn` and other `Send + 'static` work.
 - **Sender trait** — Both `CDP` and session handles implement `Sender`. Pass `&cdp` for browser commands and `&session` for page commands.
-- **Enable** — Enable a CDP domain before subscribing to its events.
-- **Event ordering** — Subscribe before triggering the action that produces an event, otherwise that event can be missed.
+- **Enable** — Enable a CDP domain before expecting it to deliver events.
+- **Event ordering** — Subscribe before enabling the domain or triggering any other action that can produce an event, otherwise that event can be missed.
 - **flatten mode** — `AttachToTarget` / `SetAutoAttach` default to `flatten: true` (required for session events to work). Calling `with_flatten(false)` now fails explicitly with `CdpError::UnsupportedConfiguration(...)`.
 - **Event buffering** — Every event stream explicitly chooses `EventBuffer::Unbounded` or `EventBuffer::Bounded(NonZeroUsize)` and yields `Result<T, CdpError>`. A bounded overflow drains buffered items, yields one overflow error, then ends.
 - **Connection inputs** — `CDP::connect(...)` accepts only `host:port` or `http://host:port` and always requests `/json/version`. Discovery requires one valid `Content-Length` and rejects ambiguous framing. Use `CDP::connect_ws(...)` for a complete `ws://` URL; `wss://` is not supported.

@@ -385,13 +385,12 @@ impl CDP {
     /// # }
     /// ```
     pub async fn connect_ws_with_timeout(url: &str, timeout: Duration) -> Result<Self, CdpError> {
-        if url
-            .split_once("://")
-            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("wss"))
-        {
-            return Err(CdpError::UnsupportedConfiguration(
-                "wss:// is not supported; use a ws:// Chrome DevTools endpoint".to_string(),
-            ));
+        if let Some((scheme, _)) = url.split_once("://") {
+            if !scheme.eq_ignore_ascii_case("ws") {
+                return Err(CdpError::UnsupportedWebSocketScheme(
+                    scheme.to_ascii_lowercase(),
+                ));
+            }
         }
         let inner = CDPInner::connect(url, timeout).await?;
         Ok(Self { inner })

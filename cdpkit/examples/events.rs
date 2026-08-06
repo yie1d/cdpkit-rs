@@ -23,13 +23,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?;
         let session = cdp.session(attach.session_id);
 
-        // Enable page domain
-        page::methods::Enable::new().send(&session).await?;
-
-        // Subscribe to page events (session-filtered)
+        // Subscribe before enabling the domain so enable-time events cannot be missed
         let buffer = EventBuffer::Unbounded;
         let mut load_events = page::events::LoadEventFired::subscribe(&session, buffer);
         let mut nav_events = page::events::FrameNavigated::subscribe(&session, buffer);
+        page::methods::Enable::new().send(&session).await?;
 
         // Navigate to first page
         println!("Navigating to https://example.com");

@@ -233,6 +233,57 @@ async fn start_malformed_response_server() -> (SocketAddr, tokio::task::JoinHand
     (addr, handle)
 }
 
+async fn start_invalid_envelope_server(
+    response: Value,
+) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let request = ws.next().await.unwrap().unwrap();
+        let request: Value = match request {
+            Message::Text(text) => serde_json::from_str(&text).unwrap(),
+            other => panic!("expected command text, got {other:?}"),
+        };
+        let id = request.get("id").and_then(Value::as_u64).unwrap();
+        let response = match response {
+            Value::Object(mut object) => {
+                if object.remove("$requestId").is_some() {
+                    object.insert("id".into(), json!(id));
+                }
+                Value::Object(object)
+            }
+            response => response,
+        };
+        use futures::SinkExt;
+        ws.send(Message::Text(response.to_string().into()))
+            .await
+            .unwrap();
+    });
+    (addr, handle)
+}
+
+async fn assert_invalid_envelope(response: Value) {
+    let (addr, server) = start_invalid_envelope_server(response).await;
+    let cdp = CDP::connect_ws(&format!("ws://127.0.0.1:{}", addr.port()))
+        .await
+        .unwrap();
+    cdp.set_command_timeout(Duration::from_secs(5)).unwrap();
+
+    let error = tokio::time::timeout(
+        Duration::from_millis(500),
+        cdp.send_raw("Test.invalidEnvelope", json!({})),
+    )
+    .await
+    .expect("invalid envelope left the command pending")
+    .unwrap_err();
+
+    assert!(matches!(error, CdpError::InvalidProtocolMessage(_)));
+    cdp.closed().await;
+    server.await.unwrap();
+}
+
 #[derive(Debug, Clone, Serialize)]
 struct TestEcho {
     value: String,
@@ -347,12 +398,38 @@ async fn malformed_response_fails_pending_command_without_waiting_for_timeout() 
 }
 
 #[tokio::test]
+async fn structurally_invalid_messages_fail_pending_commands_immediately() {
+    for response in [
+        json!({"$requestId": true}),
+        json!({
+            "$requestId": true,
+            "result": {},
+            "error": {"code": -1, "message": "bad"}
+        }),
+        json!({
+            "$requestId": true,
+            "error": {"code": "bad", "message": 7}
+        }),
+        json!({"method": 7, "params": {}}),
+        json!({"method": "Test.event", "result": {}}),
+        json!({"method": "Test.event", "sessionId": 7, "params": {}}),
+        json!({}),
+    ] {
+        assert_invalid_envelope(response).await;
+    }
+}
+
+#[tokio::test]
 async fn secure_websocket_urls_are_rejected_before_network_io() {
     let error = match CDP::connect_ws("wss://127.0.0.1:9/devtools/browser/test").await {
         Ok(_) => panic!("wss:// unexpectedly connected"),
         Err(error) => error,
     };
-    assert!(matches!(error, CdpError::UnsupportedConfiguration(_)));
+    assert!(matches!(
+        error,
+        CdpError::UnsupportedWebSocketScheme(ref scheme) if scheme == "wss"
+    ));
+    assert!(error.is_connection_failed());
 }
 
 #[tokio::test]

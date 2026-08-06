@@ -28,6 +28,10 @@ pub enum CdpError {
     #[error("Unsupported configuration: {0}")]
     UnsupportedConfiguration(String),
 
+    /// Direct WebSocket URL used a scheme other than `ws`.
+    #[error("Unsupported WebSocket scheme: {0}")]
+    UnsupportedWebSocketScheme(String),
+
     #[error("Event stream {event} overflowed (capacity {capacity})")]
     EventStreamOverflow { event: String, capacity: usize },
 
@@ -94,6 +98,7 @@ impl CdpError {
                 | Self::HttpStatus(_)
                 | Self::InvalidDiscoveryInput(_)
                 | Self::InvalidDiscoveryResponse(_)
+                | Self::UnsupportedWebSocketScheme(_)
         )
     }
 

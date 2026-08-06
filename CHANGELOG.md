@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.6.0] - 2026-08-04
+## [0.6.0] - 2026-08-06
 
 ### Breaking Changes
 
@@ -31,6 +31,12 @@
   `Content-Length`, and reject transfer encoding or malformed status lines.
 - Preserve optional CDP error `data`, fail pending commands immediately on
   malformed protocol JSON, and retain command timeout `Duration` exactly.
+- Validate complete CDP response and event envelopes so structurally malformed
+  messages fail pending commands immediately instead of becoming `null` or timeouts.
+- Schedule incoming messages and queued commands fairly while keeping shutdown
+  highest priority, preventing sustained event traffic from starving commands.
+- Report unsupported WebSocket schemes with a connection-specific error that is
+  recognized by `CdpError::is_connection_failed()`.
 - Shut down the connection when its final handle is dropped, remove cancelled
   pending commands safely, and unregister dropped event listeners immediately.
 - Normalize repairable generated Rust identifiers and reject post-normalization
@@ -51,6 +57,8 @@
   brackets, and angle-bracketed element names.
 - Remove stale example troubleshooting and correct historical changelog
   entries.
+- Subscribe before enabling event domains throughout the documentation and
+  examples so enable-time events cannot be missed.
 
 ## [0.5.0] - 2026-07-17
 
