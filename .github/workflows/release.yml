@@ -39,6 +39,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REQUESTED_TAG: ${{ inputs.tag }}
           TRIGGER_REF: ${{ github.ref }}
+          TRIGGER_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
 
@@ -53,8 +54,15 @@ jobs:
             exit 1
           fi
 
-          git fetch --force --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
-          TAG_COMMIT="$(git rev-list -n 1 "$TAG^{commit}")"
+          git fetch --no-tags origin "refs/tags/$TAG"
+          TAG_COMMIT="$(git rev-parse 'FETCH_HEAD^{commit}')"
+          if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            TRIGGER_COMMIT="$(git rev-parse "$TRIGGER_SHA^{commit}")"
+            if [ "$TAG_COMMIT" != "$TRIGGER_COMMIT" ]; then
+              echo "::error::Tag $TAG moved after this workflow was triggered"
+              exit 1
+            fi
+          fi
           git checkout --detach "$TAG_COMMIT"
 
           VERSION="${TAG#v}"
@@ -98,11 +106,43 @@ jobs:
           EXPECTED_COMMIT: ${{ needs.validate.outputs.commit }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
 
+      - name: Verify release tag is unchanged
+        shell: bash
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          EXPECTED_COMMIT: ${{ needs.validate.outputs.commit }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "refs/tags/$TAG"
+          REMOTE_TAG_COMMIT="$(git rev-parse 'FETCH_HEAD^{commit}')"
+          if [ "$REMOTE_TAG_COMMIT" != "$EXPECTED_COMMIT" ]; then
+            echo "::error::Tag $TAG moved from $EXPECTED_COMMIT to $REMOTE_TAG_COMMIT"
+            exit 1
+          fi
+
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
 
       - name: Cache
         uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2
+
+      - name: Verify packaged VCS provenance
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          EXPECTED_COMMIT: ${{ needs.validate.outputs.commit }}
+        run: |
+          set -euo pipefail
+          cargo package -p cdpkit --locked --no-verify
+          PACKAGE="target/package/cdpkit-$VERSION.crate"
+          PACKAGED_VCS_SHA="$(
+            tar -xOf "$PACKAGE" "cdpkit-$VERSION/.cargo_vcs_info.json" |
+              python3 -c 'import json, sys; print(json.load(sys.stdin)["git"]["sha1"])'
+          )"
+          if [ "$PACKAGED_VCS_SHA" != "$EXPECTED_COMMIT" ]; then
+            echo "::error::Packaged crate VCS SHA $PACKAGED_VCS_SHA does not match tag commit $EXPECTED_COMMIT"
+            exit 1
+          fi
 
       - name: Check whether crate version is already published
         id: crate
@@ -144,6 +184,64 @@ jobs:
         run: cargo publish -p cdpkit --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+      - name: Verify crates.io checksum and VCS provenance
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          EXPECTED_COMMIT: ${{ needs.validate.outputs.commit }}
+        run: |
+          set -euo pipefail
+          METADATA="crate-metadata.json"
+          ARCHIVE="cdpkit-$VERSION.crate"
+          API_URL="https://crates.io/api/v1/crates/cdpkit/$VERSION"
+          DOWNLOAD_URL="$API_URL/download"
+
+          for attempt in $(seq 1 12); do
+            if curl \
+              --silent \
+              --show-error \
+              --fail \
+              --connect-timeout 10 \
+              --max-time 30 \
+              --output "$METADATA" \
+              --user-agent 'cdpkit-release-workflow' \
+              "$API_URL"; then
+              break
+            fi
+            if [ "$attempt" -eq 12 ]; then
+              echo "::error::cdpkit $VERSION did not become available on crates.io"
+              exit 1
+            fi
+            sleep 5
+          done
+
+          CRATE_CHECKSUM="$(
+            python3 -c 'import json; print(json.load(open("crate-metadata.json", encoding="utf-8"))["version"]["checksum"])'
+          )"
+          curl \
+            --silent \
+            --show-error \
+            --fail \
+            --location \
+            --retry 12 \
+            --retry-all-errors \
+            --retry-delay 5 \
+            --connect-timeout 10 \
+            --max-time 120 \
+            --output "$ARCHIVE" \
+            --user-agent 'cdpkit-release-workflow' \
+            "$DOWNLOAD_URL"
+          printf '%s  %s\n' "$CRATE_CHECKSUM" "$ARCHIVE" | sha256sum --check --strict
+
+          PUBLISHED_VCS_SHA="$(
+            tar -xOf "$ARCHIVE" "cdpkit-$VERSION/.cargo_vcs_info.json" |
+              python3 -c 'import json, sys; print(json.load(sys.stdin)["git"]["sha1"])'
+          )"
+          if [ "$PUBLISHED_VCS_SHA" != "$EXPECTED_COMMIT" ]; then
+            echo "::error::Published crate VCS SHA $PUBLISHED_VCS_SHA does not match tag commit $EXPECTED_COMMIT"
+            exit 1
+          fi
 
   extract-notes:
     name: Extract release notes
@@ -197,6 +295,20 @@ jobs:
         env:
           EXPECTED_COMMIT: ${{ needs.validate.outputs.commit }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+
+      - name: Verify release tag is unchanged
+        shell: bash
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          EXPECTED_COMMIT: ${{ needs.validate.outputs.commit }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "refs/tags/$TAG"
+          REMOTE_TAG_COMMIT="$(git rev-parse 'FETCH_HEAD^{commit}')"
+          if [ "$REMOTE_TAG_COMMIT" != "$EXPECTED_COMMIT" ]; then
+            echo "::error::Tag $TAG moved from $EXPECTED_COMMIT to $REMOTE_TAG_COMMIT"
+            exit 1
+          fi
 
       - name: Create Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2

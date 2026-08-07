@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Harden release provenance checks: release tags are revalidated before publish
+  and GitHub Release creation, while local and crates.io package checksums and
+  VCS commit metadata must match the validated tag commit.
+
 ## [0.6.0] - 2026-08-06
 
 ### Breaking Changes
