@@ -311,12 +311,11 @@ pub trait Method: serde::Serialize {{
 
 pub trait Sender {{
     async fn send_cmd<M: Method>(&self, method: M) -> Result<M::Response, CdpError>;
-    fn event_stream<T>(&self, method: &str, buffer: EventBuffer) -> EventStream<T>;
+    async fn event_stream<T>(&self, method: &str) -> Result<EventStream<T>, CdpError>;
 }}
 
 pub struct CdpError;
 pub struct EventStream<T>(std::marker::PhantomData<T>);
-pub struct EventBuffer;
 
 mod generated {{
 {generated}
@@ -346,12 +345,12 @@ pub trait Method: serde::Serialize {{
 
 pub trait Sender {{
     async fn send_cmd<M: Method>(&self, method: M) -> Result<M::Response, CdpError>;
-    fn event_stream<T>(&self, method: &str, buffer: EventBuffer) -> EventStream<T>;
+    async fn event_stream<T>(&self, method: &str) -> Result<EventStream<T>, CdpError>;
 }}
 
+#[derive(Debug)]
 pub struct CdpError;
 pub struct EventStream<T>(std::marker::PhantomData<T>);
-pub struct EventBuffer;
 
 struct RecordingSender(std::sync::Mutex<Vec<String>>);
 
@@ -360,9 +359,26 @@ impl Sender for RecordingSender {{
         panic!("wire fixture does not send commands")
     }}
 
-    fn event_stream<T>(&self, method: &str, _buffer: EventBuffer) -> EventStream<T> {{
+    async fn event_stream<T>(&self, method: &str) -> Result<EventStream<T>, CdpError> {{
         self.0.lock().unwrap().push(method.to_string());
-        EventStream(std::marker::PhantomData)
+        Ok(EventStream(std::marker::PhantomData))
+    }}
+}}
+
+struct NoopWake;
+impl std::task::Wake for NoopWake {{
+    fn wake(self: std::sync::Arc<Self>) {{}}
+}}
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {{
+    let waker = std::task::Waker::from(std::sync::Arc::new(NoopWake));
+    let mut context = std::task::Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {{
+        if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut context) {{
+            return output;
+        }}
+        std::thread::yield_now();
     }}
 }}
 
@@ -420,8 +436,8 @@ fn main() {{
     assert_eq!(control_event.control__, control_wire_value);
 
     let sender = RecordingSender(std::sync::Mutex::new(Vec::new()));
-    let _ = EscapedEventValue::subscribe(&sender, EventBuffer);
-    let _ = ControlEvent_::subscribe(&sender, EventBuffer);
+    block_on(EscapedEventValue::subscribe(&sender)).unwrap();
+    block_on(ControlEvent_::subscribe(&sender)).unwrap();
     assert_eq!(
         sender.0.into_inner().unwrap(),
         vec![

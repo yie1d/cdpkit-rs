@@ -2,11 +2,36 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-08-12
+
+### Breaking Changes
+
+- Replaced borrowed `Session<'_>` and `OwnedSession` with one owned, cloneable
+  `Session` handle suitable for spawned tasks.
+- Event subscription is now asynchronous: generated
+  `Event::subscribe(&sender).await?` returns a typed `EventStream<T>` only after
+  the connection task has installed the subscription.
+- Added `CDP::observe(patterns).await?` and `Session::observe(patterns).await?`
+  for raw event fan-out with exact, trailing-prefix (`Network.request*`), and
+  all-event (`*`) matching.
+- Every subscriber now uses an independent unbounded queue. Removed
+  `EventBuffer`, bounded overflow behavior, `CdpError::EventStreamOverflow`,
+  `OwnedSession`, and the public generic `event_stream` entry points.
+
 ### Changed
 
+- Domain enablement remains explicit and independent from event observation;
+  cdpkit does not automatically send `Network.enable`, `Page.enable`, or other
+  configuration commands.
 - Harden release provenance checks: release tags are revalidated before publish
   and GitHub Release creation, while local and crates.io package checksums and
   VCS commit metadata must match the validated tag commit.
+
+### Fixed
+
+- Made asynchronous event subscription cancellation-safe after registration:
+  dropping a buffered subscription acknowledgement now unregisters its listener
+  even when the caller is cancelled before receiving the stream.
 
 ## [0.6.0] - 2026-08-06
 

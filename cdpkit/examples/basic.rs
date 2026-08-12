@@ -1,7 +1,7 @@
 // Basic example: Connect to Chrome and navigate to a page
 mod support;
 
-use cdpkit::{page, target, EventBuffer, CDP};
+use cdpkit::{page, target, CDP};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -29,8 +29,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let session = cdp.session(attach.session_id);
 
         // Subscribe before enabling the domain so enable-time events cannot be missed
-        let buffer = EventBuffer::Unbounded;
-        let mut events = page::events::LoadEventFired::subscribe(&session, buffer);
+        let mut events = page::events::LoadEventFired::subscribe(&session).await?;
         page::methods::Enable::new().send(&session).await?;
 
         // Navigate to a page

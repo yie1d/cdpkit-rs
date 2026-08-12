@@ -42,13 +42,13 @@ chrome --headless --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 ## Key Concepts
 
 - **CDP** — A browser-level connection. Use it for browser commands (create/close targets).
-- **Session** — A page-level handle bound to a specific tab. Use it for page commands (navigate, DOM, network).
-- **OwnedSession** — Like `Session` but owns the connection (`Send + 'static`). Use `cdp.owned_session(id)` when you need to pass it into `tokio::spawn`.
+- **Session** — An owned, cloneable page-level handle bound to a specific tab. It is `Send + Sync + 'static` and can be moved into `tokio::spawn`.
 - **Sender trait** — Both `CDP` and `Session` implement `Sender`. Pass `&cdp` for browser commands, `&session` for page commands.
-- **Enable** — CDP requires you to enable a domain (e.g., `page::methods::Enable`) before its events are delivered.
+- **Enable** — Whether a domain needs enabling is defined by CDP. Many Network and Page events require the corresponding `Enable` command, while other browser events are produced independently. cdpkit does not manage domain state for you.
 - **flatten mode** — `AttachToTarget` / `SetAutoAttach` default to `flatten: true` (required for session events to work). Calling `with_flatten(false)` now fails explicitly with `CdpError::UnsupportedConfiguration(...)` instead of silently creating an unsupported non-flatten session.
-- **Event ordering** — Always subscribe to events *before* triggering the action that produces them, otherwise events may be lost.
-- **Event channel** — Every subscription explicitly chooses `EventBuffer::Unbounded` or `EventBuffer::Bounded(NonZeroUsize)` and yields `Result<T, CdpError>`. A bounded overflow drains buffered items, yields one `CdpError::EventStreamOverflow`, then ends without blocking the connection read loop.
+- **Event coverage** — `subscribe(...).await` and `observe(...).await` return only after the connection task has installed the subscription. Events delivered before that boundary are not replayed. Domain enablement remains an explicit, independent CDP command.
+- **Event channel** — Every subscriber has an independent unbounded queue. Matching events fan out to every subscriber without blocking the connection read loop or being stolen by another consumer; slow consumers must manage their own memory exposure.
+- **Session lifecycle** — Every event stream created from a `Session`, including generated `Event::subscribe(&session)` and raw `Session::observe(...)`, filters only on the top-level `sessionId`. These streams do not interpret target lifecycle or end automatically when a target detaches. Observe connection-level lifecycle events such as `Target.detachedFromTarget` separately through `CDP::observe` or generated `Event::subscribe(&cdp)`.
 - **Connection inputs** — `CDP::connect(...)` accepts only `host:port` or `http://host:port` and always requests `/json/version`. Discovery requires one valid `Content-Length` header and rejects transfer-encoded or ambiguous responses. Use `CDP::connect_ws(...)` for a complete `ws://` DevTools URL; `wss://` is not supported.
 - **Connection errors** — `CdpError` has specific variants for connection, discovery, and malformed CDP messages. CDP command errors retain the upstream `code`, `message`, and optional `data` value.
 - **CloseReason** — `CDP::close_reason()` returns why the connection ended (`Normal` / `Remote` / `Error`). The connection is also closed automatically when all `CDP` handles are dropped.
@@ -57,7 +57,7 @@ chrome --headless --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 ## Quick Start
 
 ```rust
-use cdpkit::{CDP, EventBuffer, page, target};
+use cdpkit::{CDP, page, target};
 use futures::StreamExt;
 
 #[tokio::main]
@@ -80,10 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let session = cdp.session(attach.session_id);
 
     // Subscribe before enabling the domain or triggering an event-producing action
-    let mut events = page::events::LoadEventFired::subscribe(
-        &session,
-        EventBuffer::Unbounded,
-    );
+    let mut events = page::events::LoadEventFired::subscribe(&session).await?;
     page::methods::Enable::new().send(&session).await?;
 
     page::methods::Navigate::new("https://rust-lang.org")
@@ -103,7 +100,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ```toml
 [dependencies]
-cdpkit = "0.6"
+cdpkit = "0.7"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 futures = "0.3"
 ```
@@ -193,14 +190,11 @@ println!("Frame ID: {}", result["frameId"]);
 Stream-based event system with composition, filtering, and multiplexing:
 
 ```rust
-use cdpkit::EventBuffer;
 use futures::StreamExt;
-use std::num::NonZeroUsize;
 
 // Subscribe to typed events (session-filtered)
-let buffer = EventBuffer::Unbounded;
-let mut load_events = page::events::LoadEventFired::subscribe(&session, buffer);
-let mut nav_events = page::events::FrameNavigated::subscribe(&session, buffer);
+let mut load_events = page::events::LoadEventFired::subscribe(&session).await?;
+let mut nav_events = page::events::FrameNavigated::subscribe(&session).await?;
 
 // Handle multiple event streams with tokio::select!
 loop {
@@ -215,23 +209,14 @@ loop {
     }
 }
 
-// Or subscribe by event name for dynamic use cases
-let mut requests = cdp.event_stream::<serde_json::Value>("Network.requestWillBeSent", buffer);
+// Observe one or more raw method patterns in one ordered stream
+let mut requests = session.observe([
+    "Network.request*",
+    "Network.response*",
+    "Network.loading*",
+]).await?;
 while let Some(event) = requests.next().await {
-    println!("Request: {}", event?["request"]["url"]);
-}
-
-// Or choose a bounded stream when overflow must invalidate the operation
-let mut request_events = network::events::RequestWillBeSent::subscribe(
-    &session,
-    EventBuffer::Bounded(NonZeroUsize::new(256).unwrap()),
-);
-
-while let Some(event) = request_events.next().await {
-    match event {
-        Ok(event) => println!("Request: {}", event.request.url),
-        Err(err) => eprintln!("Failed to decode event: {err}"),
-    }
+    println!("{}: {}", event.method, event.params);
 }
 ```
 

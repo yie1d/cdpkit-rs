@@ -23,7 +23,6 @@ const GENERATED_ITEM_NAMES: &[&str] = &[
     "Error",
     "Event",
     "EventStream",
-    "EventBuffer",
     "FromStr",
     "Hash",
     "Into",
@@ -1170,10 +1169,10 @@ fn generate_event(
 
     output.push_str(&format!("        impl {} {{\n", struct_name));
     output.push_str(
-        "            pub fn subscribe(\n                target: &(impl crate::Sender + Sync),\n                buffer: crate::EventBuffer,\n            ) -> crate::EventStream<Self> {\n",
+        "            pub async fn subscribe(\n                target: &(impl crate::Sender + Sync),\n            ) -> Result<crate::EventStream<Self>, crate::CdpError> {\n",
     );
     output.push_str(&format!(
-        "                target.event_stream({}, buffer)\n",
+        "                target.event_stream({}).await\n",
         rust_string_literal(&method_name)
     ));
     output.push_str("            }\n");

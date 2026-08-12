@@ -479,11 +479,11 @@ fn only_upstream_optional_controls_response_optionality() {
 }
 
 #[test]
-fn generates_exactly_one_buffer_aware_subscribe_per_event() {
+fn generates_exactly_one_async_subscribe_per_event() {
     let output = generate(vec![fixture_value()]).unwrap();
-    assert_eq!(output.matches("pub fn subscribe(").count(), 1);
+    assert_eq!(output.matches("pub async fn subscribe(").count(), 1);
     assert!(output.contains(
-        "pub fn subscribe(\n                target: &(impl crate::Sender + Sync),\n                buffer: crate::EventBuffer,\n            ) -> crate::EventStream<Self>"
+        "pub async fn subscribe(\n                target: &(impl crate::Sender + Sync),\n            ) -> Result<crate::EventStream<Self>, crate::CdpError>"
     ));
     for removed in [
         "subscribe_with_policy",
@@ -515,7 +515,6 @@ fn compile_and_run_roundtrip(generated: &str) {
         r#"
 #![allow(dead_code, unused_imports, async_fn_in_trait)]
 pub struct CdpError;
-pub struct EventBuffer;
 pub struct EventStream<T>(std::marker::PhantomData<T>);
 pub trait Method: Sized {{
     type Response;
@@ -524,7 +523,7 @@ pub trait Method: Sized {{
 }}
 pub trait Sender {{
     async fn send_cmd<M: Method>(&self, method: M) -> Result<M::Response, CdpError>;
-    fn event_stream<T>(&self, name: &str, buffer: EventBuffer) -> EventStream<T>;
+    async fn event_stream<T>(&self, name: &str) -> Result<EventStream<T>, CdpError>;
 }}
 mod generated {{
 {generated}

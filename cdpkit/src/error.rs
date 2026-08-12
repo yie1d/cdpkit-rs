@@ -28,12 +28,13 @@ pub enum CdpError {
     #[error("Unsupported configuration: {0}")]
     UnsupportedConfiguration(String),
 
+    /// Event observation pattern is empty or uses unsupported wildcard syntax.
+    #[error("Invalid event pattern: {0}")]
+    InvalidEventPattern(String),
+
     /// Direct WebSocket URL used a scheme other than `ws`.
     #[error("Unsupported WebSocket scheme: {0}")]
     UnsupportedWebSocketScheme(String),
-
-    #[error("Event stream {event} overflowed (capacity {capacity})")]
-    EventStreamOverflow { event: String, capacity: usize },
 
     #[error("Command timed out")]
     Timeout,

@@ -1,7 +1,7 @@
 // Network monitoring example: Monitor network requests and responses
 mod support;
 
-use cdpkit::{network, page, target, EventBuffer, CDP};
+use cdpkit::{network, page, target, CDP};
 use futures::StreamExt;
 use std::io;
 use std::time::Duration;
@@ -25,10 +25,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let session = cdp.session(attach.session_id);
 
         // Subscribe before enabling domains so enable-time events cannot be missed
-        let buffer = EventBuffer::Unbounded;
-        let mut request_events = network::events::RequestWillBeSent::subscribe(&session, buffer);
-        let mut response_events = network::events::ResponseReceived::subscribe(&session, buffer);
-        let mut load_events = page::events::LoadEventFired::subscribe(&session, buffer);
+        let mut request_events = network::events::RequestWillBeSent::subscribe(&session).await?;
+        let mut response_events = network::events::ResponseReceived::subscribe(&session).await?;
+        let mut load_events = page::events::LoadEventFired::subscribe(&session).await?;
         page::methods::Enable::new().send(&session).await?;
         network::methods::Enable::new().send(&session).await?;
 

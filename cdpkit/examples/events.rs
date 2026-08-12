@@ -1,7 +1,7 @@
 // Event handling example: Listen to multiple CDP events
 mod support;
 
-use cdpkit::{page, target, EventBuffer, CDP};
+use cdpkit::{page, target, CDP};
 use futures::StreamExt;
 use std::io;
 
@@ -24,9 +24,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let session = cdp.session(attach.session_id);
 
         // Subscribe before enabling the domain so enable-time events cannot be missed
-        let buffer = EventBuffer::Unbounded;
-        let mut load_events = page::events::LoadEventFired::subscribe(&session, buffer);
-        let mut nav_events = page::events::FrameNavigated::subscribe(&session, buffer);
+        let mut load_events = page::events::LoadEventFired::subscribe(&session).await?;
+        let mut nav_events = page::events::FrameNavigated::subscribe(&session).await?;
         page::methods::Enable::new().send(&session).await?;
 
         // Navigate to first page

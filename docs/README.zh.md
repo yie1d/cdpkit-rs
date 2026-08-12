@@ -40,13 +40,14 @@ chrome --headless --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 ## 核心概念
 
 - **CDP** — 浏览器级别连接。用于浏览器命令（创建/关闭标签页）。
-- **Session** — 页面级别会话，绑定到特定标签页。用于页面命令（导航、DOM、网络）。
-- **OwnedSession** — 与 `Session` 类似但拥有连接（`Send + 'static`）。需要在 `tokio::spawn` 中使用时，用 `cdp.owned_session(id)` 创建。
+- **Session** — 拥有连接引用、绑定到特定标签页的页面级句柄。可克隆，并且是 `Send + Sync + 'static`，可直接用于 `tokio::spawn`。
 - **Sender trait** — `CDP` 和 `Session` 都实现了 `Sender`。传 `&cdp` 执行浏览器命令，传 `&session` 执行页面命令。
-- **Enable** — 必须启用域（如 `page::methods::Enable`），该域才会交付事件。
+- **Enable** — 是否需要启用由 CDP domain 决定；例如 Network/Page 的许多事件需要先发送对应的 `Enable`，另一些浏览器事件会自行产生。cdpkit 不代替调用方管理 domain 状态。
 - **flatten 模式** — `AttachToTarget` / `SetAutoAttach` 默认 `flatten: true`（session 事件正常工作的前提）。现在显式传 `with_flatten(false)` 会直接返回 `CdpError::UnsupportedConfiguration(...)`，不再静默创建本库不支持的 non-flatten session。
 - **事件订阅顺序** — 必须先订阅，再启用域或触发其他会产生事件的动作，否则事件可能丢失。
-- **事件通道** — 每个订阅都显式选择 `EventBuffer::Unbounded` 或 `EventBuffer::Bounded(NonZeroUsize)`，并产生 `Result<T, CdpError>`。有界流溢出时会先交付已有缓冲项，再返回一次 `CdpError::EventStreamOverflow` 并结束。
+- **事件观察** — 类型化事件使用生成的 `Event::subscribe(...)`；动态观察使用 `CDP::observe(...)` 或 `Session::observe(...)`，支持精确方法名、唯一尾部 `*` 前缀和单独的 `*`。每个订阅者都有独立的无界队列，同一事件会广播给所有匹配订阅者。
+- **Observe 与 Enable 解耦** — 订阅只注册观察者，不会自动启用或禁用 CDP domain。调用方仍负责发送 `Network.enable`、`Page.enable` 等命令；若 enable 本身可能产生初始事件，应先订阅再 enable。
+- **Session 生命周期显式处理** — 所有从 `Session` 创建的事件流，包括生成的 `Event::subscribe(&session)` 和原始 `Session::observe(...)`，都只匹配事件顶层的 `sessionId`；它们不解释 target 生命周期，也不会在 target detach 时自动结束。`Target.detachedFromTarget` 等连接级生命周期事件可能把目标 session ID 放在 `params` 中，需要通过 `CDP::observe` 或生成的 `Event::subscribe(&cdp)` 单独观察。
 - **连接输入** — `CDP::connect(...)` 只接受 `host:port` 或 `http://host:port` 并固定请求 `/json/version`。Discovery 响应必须有且仅有一个合法的 `Content-Length`，不接受 transfer encoding 或歧义分帧。完整 `ws://` DevTools URL 使用 `CDP::connect_ws(...)`；不支持 `wss://`。
 - **连接错误** — `CdpError` 分别表达连接、discovery 和畸形 CDP 消息。CDP 命令错误会完整保留上游 `code`、`message` 和可选 `data`。
 - **CloseReason** — `CDP::close_reason()` 返回连接关闭原因（`Normal` / `Remote` / `Error`）。所有 `CDP` handle drop 后连接会自动关闭。
@@ -55,7 +56,7 @@ chrome --headless --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 ## 快速开始
 
 ```rust
-use cdpkit::{CDP, EventBuffer, page, target};
+use cdpkit::{CDP, page, target};
 use futures::StreamExt;
 
 #[tokio::main]
@@ -78,10 +79,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let session = cdp.session(attach.session_id);
 
     // 先订阅，再启用域或触发其他会产生事件的操作
-    let mut events = page::events::LoadEventFired::subscribe(
-        &session,
-        EventBuffer::Unbounded,
-    );
+    let mut events = page::events::LoadEventFired::subscribe(&session).await?;
     page::methods::Enable::new().send(&session).await?;
 
     page::methods::Navigate::new("https://rust-lang.org")
@@ -101,7 +99,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ```toml
 [dependencies]
-cdpkit = "0.6"
+cdpkit = "0.7"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 futures = "0.3"
 ```
@@ -191,14 +189,11 @@ println!("Frame ID: {}", result["frameId"]);
 基于 Rust Stream 的事件系统，支持组合、过滤和多路复用：
 
 ```rust
-use cdpkit::EventBuffer;
 use futures::StreamExt;
-use std::num::NonZeroUsize;
 
 // 订阅类型化事件（按 session 过滤）
-let buffer = EventBuffer::Unbounded;
-let mut load_events = page::events::LoadEventFired::subscribe(&session, buffer);
-let mut nav_events = page::events::FrameNavigated::subscribe(&session, buffer);
+let mut load_events = page::events::LoadEventFired::subscribe(&session).await?;
+let mut nav_events = page::events::FrameNavigated::subscribe(&session).await?;
 
 // 使用 tokio::select! 处理多个事件流
 loop {
@@ -213,16 +208,19 @@ loop {
     }
 }
 
-// 或按事件名动态订阅
-let mut requests = cdp.event_stream::<serde_json::Value>("Network.requestWillBeSent", buffer);
+// 或用 pattern 动态观察当前 session 的原始事件。
+// 支持精确名称、唯一尾部 * 前缀和单独的 *。
+let mut requests = session.observe([
+    "Network.request*",
+    "Network.response*",
+    "Network.loading*",
+]).await?;
 while let Some(event) = requests.next().await {
-    println!("请求: {}", event?["request"]["url"]);
+    println!("{}: {}", event.method, event.params);
 }
 
-let mut request_events = network::events::RequestWillBeSent::subscribe(
-    &session,
-    EventBuffer::Bounded(NonZeroUsize::new(256).unwrap()),
-);
+let mut request_events =
+    network::events::RequestWillBeSent::subscribe(&session).await?;
 
 while let Some(event) = request_events.next().await {
     match event {

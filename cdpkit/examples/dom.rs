@@ -1,7 +1,7 @@
 // DOM manipulation example: Query and interact with DOM
 mod support;
 
-use cdpkit::{dom, page, target, EventBuffer, CDP};
+use cdpkit::{dom, page, target, CDP};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -22,8 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let session = cdp.session(attach.session_id);
 
         // Subscribe before enabling domains so enable-time events cannot be missed
-        let buffer = EventBuffer::Unbounded;
-        let mut events = page::events::LoadEventFired::subscribe(&session, buffer);
+        let mut events = page::events::LoadEventFired::subscribe(&session).await?;
         page::methods::Enable::new().send(&session).await?;
         dom::methods::Enable::new().send(&session).await?;
 

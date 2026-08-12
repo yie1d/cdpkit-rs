@@ -42,7 +42,7 @@ chrome --headless --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 ## Quick Start
 
 ```rust
-use cdpkit::{CDP, EventBuffer, page, target};
+use cdpkit::{CDP, page, target};
 use futures::StreamExt;
 
 #[tokio::main]
@@ -65,10 +65,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let session = cdp.session(attach.session_id);
 
     // Subscribe before enabling the domain or triggering an event-producing action
-    let mut events = page::events::LoadEventFired::subscribe(
-        &session,
-        EventBuffer::Unbounded,
-    );
+    let mut events = page::events::LoadEventFired::subscribe(&session).await?;
     page::methods::Enable::new().send(&session).await?;
 
     page::methods::Navigate::new("https://rust-lang.org")
@@ -87,7 +84,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ```toml
 [dependencies]
-cdpkit = "0.6"
+cdpkit = "0.7"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 futures = "0.3"
 ```
@@ -95,13 +92,14 @@ futures = "0.3"
 ## Key Concepts
 
 - **CDP** — A browser-level connection. Use it for browser commands such as creating and closing targets.
-- **Session** — A page-level handle bound to one attached target. Use it for page, DOM, runtime, and network commands.
-- **OwnedSession** — An owned session handle suitable for `tokio::spawn` and other `Send + 'static` work.
+- **Session** — An owned, cloneable page-level handle bound to one attached target. It is `Send + Sync + 'static`, so the same type works for ordinary calls and `tokio::spawn`.
 - **Sender trait** — Both `CDP` and session handles implement `Sender`. Pass `&cdp` for browser commands and `&session` for page commands.
-- **Enable** — Enable a CDP domain before expecting it to deliver events.
+- **Enable** — Whether a domain needs enabling is defined by CDP. Many Network and Page events require the corresponding `Enable` command, while other browser events are produced independently. cdpkit does not manage domain state for you.
 - **Event ordering** — Subscribe before enabling the domain or triggering any other action that can produce an event, otherwise that event can be missed.
 - **flatten mode** — `AttachToTarget` / `SetAutoAttach` default to `flatten: true` (required for session events to work). Calling `with_flatten(false)` now fails explicitly with `CdpError::UnsupportedConfiguration(...)`.
-- **Event buffering** — Every event stream explicitly chooses `EventBuffer::Unbounded` or `EventBuffer::Bounded(NonZeroUsize)` and yields `Result<T, CdpError>`. A bounded overflow drains buffered items, yields one overflow error, then ends.
+- **Event observation** — Generated events use `Event::subscribe(...)`; dynamic observation uses `CDP::observe(...)` or `Session::observe(...)` with exact names, one trailing `*` prefix, or `*`. Each subscriber has an independent unbounded queue, and matching events are broadcast to every subscriber.
+- **Observe and Enable are separate** — Registering an observer never enables or disables a CDP domain. Subscribe first when an `Enable` command itself can produce initial events.
+- **Session lifecycle is explicit** — Every event stream created from a `Session`, including generated `Event::subscribe(&session)` and raw `Session::observe(...)`, matches only the event's top-level `sessionId`. These streams do not interpret target lifecycle or end automatically on target detach. Observe connection-level lifecycle events such as `Target.detachedFromTarget` through `CDP::observe` or generated `Event::subscribe(&cdp)`.
 - **Connection inputs** — `CDP::connect(...)` accepts only `host:port` or `http://host:port` and always requests `/json/version`. Discovery requires one valid `Content-Length` and rejects ambiguous framing. Use `CDP::connect_ws(...)` for a complete `ws://` URL; `wss://` is not supported.
 - **Connection errors** — `CdpError` distinguishes connection, discovery, and malformed CDP messages. Command errors preserve upstream `code`, `message`, and optional `data`.
 - **Protocol snapshot** — `CDP_PROTOCOL_REVISION` identifies the exact immutable devtools-protocol commit used to generate this release.
@@ -137,17 +135,14 @@ println!("Frame ID: {}", result["frameId"]);
 
 ### Powerful Event Handling
 
-Every generated `Event::subscribe(target, buffer)` is result-bearing. Use `Unbounded` for lossless local delivery, or `Bounded` when a finite operation should fail explicitly rather than grow without limit.
+Every generated `Event::subscribe(target).await` returns an independently registered, result-bearing typed stream. For dynamic tooling, raw observation supports exact method names, a single trailing `*` prefix, or `*`.
 
 ```rust
-use cdpkit::EventBuffer;
 use futures::StreamExt;
-use std::num::NonZeroUsize;
 
 // Subscribe to typed events (session-filtered)
-let buffer = EventBuffer::Unbounded;
-let mut load_events = page::events::LoadEventFired::subscribe(&session, buffer);
-let mut nav_events = page::events::FrameNavigated::subscribe(&session, buffer);
+let mut load_events = page::events::LoadEventFired::subscribe(&session).await?;
+let mut nav_events = page::events::FrameNavigated::subscribe(&session).await?;
 
 // Handle multiple event streams
 loop {
@@ -162,10 +157,18 @@ loop {
     }
 }
 
-let mut request_events = network::events::RequestWillBeSent::subscribe(
-    &session,
-    EventBuffer::Bounded(NonZeroUsize::new(256).unwrap()),
-);
+// Observe raw events from this exact session.
+let mut raw_network = session.observe([
+    "Network.request*",
+    "Network.response*",
+    "Network.loading*",
+]).await?;
+while let Some(event) = raw_network.next().await {
+    println!("{}: {}", event.method, event.params);
+}
+
+let mut request_events =
+    network::events::RequestWillBeSent::subscribe(&session).await?;
 
 while let Some(event) = request_events.next().await {
     match event {

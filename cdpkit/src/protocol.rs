@@ -979,11 +979,10 @@ pub mod accessibility {
         }
 
         impl LoadComplete {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Accessibility.loadComplete", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Accessibility.loadComplete").await
             }
         }
 
@@ -997,11 +996,10 @@ pub mod accessibility {
         }
 
         impl NodesUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Accessibility.nodesUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Accessibility.nodesUpdated").await
             }
         }
     }
@@ -1471,11 +1469,10 @@ pub mod animation {
         }
 
         impl AnimationCanceled {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Animation.animationCanceled", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Animation.animationCanceled").await
             }
         }
 
@@ -1488,11 +1485,10 @@ pub mod animation {
         }
 
         impl AnimationCreated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Animation.animationCreated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Animation.animationCreated").await
             }
         }
 
@@ -1505,11 +1501,10 @@ pub mod animation {
         }
 
         impl AnimationStarted {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Animation.animationStarted", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Animation.animationStarted").await
             }
         }
 
@@ -1522,11 +1517,10 @@ pub mod animation {
         }
 
         impl AnimationUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Animation.animationUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Animation.animationUpdated").await
             }
         }
     }
@@ -4282,11 +4276,10 @@ pub mod audits {
         }
 
         impl IssueAdded {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Audits.issueAdded", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Audits.issueAdded").await
             }
         }
     }
@@ -4557,11 +4550,10 @@ pub mod autofill {
         }
 
         impl AddressFormFilled {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Autofill.addressFormFilled", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Autofill.addressFormFilled").await
             }
         }
     }
@@ -4782,11 +4774,12 @@ pub mod background_service {
         }
 
         impl RecordingStateChanged {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("BackgroundService.recordingStateChanged", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("BackgroundService.recordingStateChanged")
+                    .await
             }
         }
 
@@ -4798,11 +4791,12 @@ pub mod background_service {
         }
 
         impl BackgroundServiceEventReceived {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("BackgroundService.backgroundServiceEventReceived", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("BackgroundService.backgroundServiceEventReceived")
+                    .await
             }
         }
     }
@@ -5605,11 +5599,12 @@ pub mod bluetooth_emulation {
         }
 
         impl GattOperationReceived {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("BluetoothEmulation.gattOperationReceived", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("BluetoothEmulation.gattOperationReceived")
+                    .await
             }
         }
 
@@ -5625,11 +5620,12 @@ pub mod bluetooth_emulation {
         }
 
         impl CharacteristicOperationReceived {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("BluetoothEmulation.characteristicOperationReceived", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("BluetoothEmulation.characteristicOperationReceived")
+                    .await
             }
         }
 
@@ -5644,11 +5640,12 @@ pub mod bluetooth_emulation {
         }
 
         impl DescriptorOperationReceived {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("BluetoothEmulation.descriptorOperationReceived", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("BluetoothEmulation.descriptorOperationReceived")
+                    .await
             }
         }
     }
@@ -6959,11 +6956,10 @@ pub mod browser {
         }
 
         impl DownloadWillBegin {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Browser.downloadWillBegin", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Browser.downloadWillBegin").await
             }
         }
 
@@ -6986,11 +6982,10 @@ pub mod browser {
         }
 
         impl DownloadProgress {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Browser.downloadProgress", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Browser.downloadProgress").await
             }
         }
     }
@@ -9311,11 +9306,10 @@ pub mod css {
         }
 
         impl FontsUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("CSS.fontsUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("CSS.fontsUpdated").await
             }
         }
 
@@ -9325,11 +9319,10 @@ pub mod css {
         pub struct MediaQueryResultChanged {}
 
         impl MediaQueryResultChanged {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("CSS.mediaQueryResultChanged", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("CSS.mediaQueryResultChanged").await
             }
         }
 
@@ -9342,11 +9335,10 @@ pub mod css {
         }
 
         impl StyleSheetAdded {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("CSS.styleSheetAdded", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("CSS.styleSheetAdded").await
             }
         }
 
@@ -9358,11 +9350,10 @@ pub mod css {
         }
 
         impl StyleSheetChanged {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("CSS.styleSheetChanged", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("CSS.styleSheetChanged").await
             }
         }
 
@@ -9375,11 +9366,10 @@ pub mod css {
         }
 
         impl StyleSheetRemoved {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("CSS.styleSheetRemoved", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("CSS.styleSheetRemoved").await
             }
         }
 
@@ -9392,11 +9382,10 @@ pub mod css {
         }
 
         impl ComputedStyleUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("CSS.computedStyleUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("CSS.computedStyleUpdated").await
             }
         }
     }
@@ -9961,11 +9950,10 @@ pub mod cast {
         }
 
         impl SinksUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Cast.sinksUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Cast.sinksUpdated").await
             }
         }
 
@@ -9977,11 +9965,10 @@ pub mod cast {
         }
 
         impl IssueUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Cast.issueUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Cast.issueUpdated").await
             }
         }
     }
@@ -12803,11 +12790,10 @@ pub mod dom {
         }
 
         impl AttributeModified {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.attributeModified", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.attributeModified").await
             }
         }
 
@@ -12824,11 +12810,10 @@ pub mod dom {
         }
 
         impl AdoptedStyleSheetsModified {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.adoptedStyleSheetsModified", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.adoptedStyleSheetsModified").await
             }
         }
 
@@ -12843,11 +12828,10 @@ pub mod dom {
         }
 
         impl AttributeRemoved {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.attributeRemoved", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.attributeRemoved").await
             }
         }
 
@@ -12862,11 +12846,10 @@ pub mod dom {
         }
 
         impl CharacterDataModified {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.characterDataModified", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.characterDataModified").await
             }
         }
 
@@ -12881,11 +12864,10 @@ pub mod dom {
         }
 
         impl ChildNodeCountUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.childNodeCountUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.childNodeCountUpdated").await
             }
         }
 
@@ -12902,11 +12884,10 @@ pub mod dom {
         }
 
         impl ChildNodeInserted {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.childNodeInserted", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.childNodeInserted").await
             }
         }
 
@@ -12921,11 +12902,10 @@ pub mod dom {
         }
 
         impl ChildNodeRemoved {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.childNodeRemoved", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.childNodeRemoved").await
             }
         }
 
@@ -12941,11 +12921,10 @@ pub mod dom {
         }
 
         impl DistributedNodesUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.distributedNodesUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.distributedNodesUpdated").await
             }
         }
 
@@ -12955,11 +12934,10 @@ pub mod dom {
         pub struct DocumentUpdated {}
 
         impl DocumentUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.documentUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.documentUpdated").await
             }
         }
 
@@ -12973,11 +12951,10 @@ pub mod dom {
         }
 
         impl InlineStyleInvalidated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.inlineStyleInvalidated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.inlineStyleInvalidated").await
             }
         }
 
@@ -12993,11 +12970,10 @@ pub mod dom {
         }
 
         impl PseudoElementAdded {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.pseudoElementAdded", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.pseudoElementAdded").await
             }
         }
 
@@ -13008,11 +12984,10 @@ pub mod dom {
         pub struct TopLayerElementsUpdated {}
 
         impl TopLayerElementsUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.topLayerElementsUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.topLayerElementsUpdated").await
             }
         }
 
@@ -13028,11 +13003,10 @@ pub mod dom {
         }
 
         impl ScrollableFlagUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.scrollableFlagUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.scrollableFlagUpdated").await
             }
         }
 
@@ -13048,11 +13022,12 @@ pub mod dom {
         }
 
         impl AffectedByStartingStylesFlagUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.affectedByStartingStylesFlagUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("DOM.affectedByStartingStylesFlagUpdated")
+                    .await
             }
         }
 
@@ -13068,11 +13043,10 @@ pub mod dom {
         }
 
         impl PseudoElementRemoved {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.pseudoElementRemoved", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.pseudoElementRemoved").await
             }
         }
 
@@ -13087,11 +13061,10 @@ pub mod dom {
         }
 
         impl SetChildNodes {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.setChildNodes", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.setChildNodes").await
             }
         }
 
@@ -13107,11 +13080,10 @@ pub mod dom {
         }
 
         impl ShadowRootPopped {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.shadowRootPopped", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.shadowRootPopped").await
             }
         }
 
@@ -13127,11 +13099,10 @@ pub mod dom {
         }
 
         impl ShadowRootPushed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOM.shadowRootPushed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOM.shadowRootPushed").await
             }
         }
     }
@@ -14333,11 +14304,10 @@ pub mod dom_storage {
         }
 
         impl DomStorageItemAdded {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOMStorage.domStorageItemAdded", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("DOMStorage.domStorageItemAdded").await
             }
         }
 
@@ -14349,11 +14319,12 @@ pub mod dom_storage {
         }
 
         impl DomStorageItemRemoved {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOMStorage.domStorageItemRemoved", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("DOMStorage.domStorageItemRemoved")
+                    .await
             }
         }
 
@@ -14367,11 +14338,12 @@ pub mod dom_storage {
         }
 
         impl DomStorageItemUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOMStorage.domStorageItemUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("DOMStorage.domStorageItemUpdated")
+                    .await
             }
         }
 
@@ -14382,11 +14354,12 @@ pub mod dom_storage {
         }
 
         impl DomStorageItemsCleared {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DOMStorage.domStorageItemsCleared", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("DOMStorage.domStorageItemsCleared")
+                    .await
             }
         }
     }
@@ -14529,11 +14502,12 @@ pub mod device_access {
         }
 
         impl DeviceRequestPrompted {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("DeviceAccess.deviceRequestPrompted", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("DeviceAccess.deviceRequestPrompted")
+                    .await
             }
         }
     }
@@ -16865,11 +16839,12 @@ pub mod emulation {
         pub struct VirtualTimeBudgetExpired {}
 
         impl VirtualTimeBudgetExpired {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Emulation.virtualTimeBudgetExpired", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Emulation.virtualTimeBudgetExpired")
+                    .await
             }
         }
     }
@@ -17682,11 +17657,10 @@ pub mod fed_cm {
         }
 
         impl DialogShown {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("FedCm.dialogShown", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("FedCm.dialogShown").await
             }
         }
 
@@ -17698,11 +17672,10 @@ pub mod fed_cm {
         }
 
         impl DialogClosed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("FedCm.dialogClosed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("FedCm.dialogClosed").await
             }
         }
     }
@@ -18337,11 +18310,10 @@ pub mod fetch {
         }
 
         impl RequestPaused {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Fetch.requestPaused", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Fetch.requestPaused").await
             }
         }
 
@@ -18362,11 +18334,10 @@ pub mod fetch {
         }
 
         impl AuthRequired {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Fetch.authRequired", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Fetch.authRequired").await
             }
         }
     }
@@ -20830,11 +20801,10 @@ pub mod input {
         }
 
         impl DragIntercepted {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Input.dragIntercepted", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Input.dragIntercepted").await
             }
         }
     }
@@ -20906,11 +20876,10 @@ pub mod inspector {
         }
 
         impl Detached {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Inspector.detached", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Inspector.detached").await
             }
         }
 
@@ -20920,11 +20889,10 @@ pub mod inspector {
         pub struct TargetCrashed {}
 
         impl TargetCrashed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Inspector.targetCrashed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Inspector.targetCrashed").await
             }
         }
 
@@ -20934,11 +20902,12 @@ pub mod inspector {
         pub struct TargetReloadedAfterCrash {}
 
         impl TargetReloadedAfterCrash {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Inspector.targetReloadedAfterCrash", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Inspector.targetReloadedAfterCrash")
+                    .await
             }
         }
 
@@ -20949,11 +20918,10 @@ pub mod inspector {
         pub struct WorkerScriptLoaded {}
 
         impl WorkerScriptLoaded {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Inspector.workerScriptLoaded", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Inspector.workerScriptLoaded").await
             }
         }
     }
@@ -21459,11 +21427,10 @@ pub mod layer_tree {
         }
 
         impl LayerPainted {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("LayerTree.layerPainted", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("LayerTree.layerPainted").await
             }
         }
 
@@ -21475,11 +21442,10 @@ pub mod layer_tree {
         }
 
         impl LayerTreeDidChange {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("LayerTree.layerTreeDidChange", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("LayerTree.layerTreeDidChange").await
             }
         }
     }
@@ -21888,11 +21854,10 @@ pub mod log {
         }
 
         impl EntryAdded {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Log.entryAdded", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Log.entryAdded").await
             }
         }
     }
@@ -22082,11 +22047,10 @@ pub mod media {
         }
 
         impl PlayerPropertiesChanged {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Media.playerPropertiesChanged", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Media.playerPropertiesChanged").await
             }
         }
 
@@ -22099,11 +22063,10 @@ pub mod media {
         }
 
         impl PlayerEventsAdded {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Media.playerEventsAdded", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Media.playerEventsAdded").await
             }
         }
 
@@ -22116,11 +22079,10 @@ pub mod media {
         }
 
         impl PlayerMessagesLogged {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Media.playerMessagesLogged", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Media.playerMessagesLogged").await
             }
         }
 
@@ -22133,11 +22095,10 @@ pub mod media {
         }
 
         impl PlayerErrorsRaised {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Media.playerErrorsRaised", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Media.playerErrorsRaised").await
             }
         }
 
@@ -22149,11 +22110,10 @@ pub mod media {
         }
 
         impl PlayerCreated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Media.playerCreated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Media.playerCreated").await
             }
         }
     }
@@ -27909,11 +27869,10 @@ pub mod network {
         }
 
         impl DataReceived {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.dataReceived", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.dataReceived").await
             }
         }
 
@@ -27934,11 +27893,12 @@ pub mod network {
         }
 
         impl EventSourceMessageReceived {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.eventSourceMessageReceived", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.eventSourceMessageReceived")
+                    .await
             }
         }
 
@@ -27964,11 +27924,10 @@ pub mod network {
         }
 
         impl LoadingFailed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.loadingFailed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.loadingFailed").await
             }
         }
 
@@ -27985,11 +27944,10 @@ pub mod network {
         }
 
         impl LoadingFinished {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.loadingFinished", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.loadingFinished").await
             }
         }
 
@@ -28025,11 +27983,10 @@ pub mod network {
         }
 
         impl RequestIntercepted {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.requestIntercepted", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.requestIntercepted").await
             }
         }
 
@@ -28042,11 +27999,10 @@ pub mod network {
         }
 
         impl RequestServedFromCache {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.requestServedFromCache", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.requestServedFromCache").await
             }
         }
 
@@ -28087,11 +28043,10 @@ pub mod network {
         }
 
         impl RequestWillBeSent {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.requestWillBeSent", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.requestWillBeSent").await
             }
         }
 
@@ -28109,11 +28064,10 @@ pub mod network {
         }
 
         impl ResourceChangedPriority {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.resourceChangedPriority", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.resourceChangedPriority").await
             }
         }
 
@@ -28129,11 +28083,10 @@ pub mod network {
         }
 
         impl SignedExchangeReceived {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.signedExchangeReceived", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.signedExchangeReceived").await
             }
         }
 
@@ -28160,11 +28113,10 @@ pub mod network {
         }
 
         impl ResponseReceived {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.responseReceived", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.responseReceived").await
             }
         }
 
@@ -28179,11 +28131,10 @@ pub mod network {
         }
 
         impl WebSocketClosed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.webSocketClosed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.webSocketClosed").await
             }
         }
 
@@ -28200,11 +28151,10 @@ pub mod network {
         }
 
         impl WebSocketCreated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.webSocketCreated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.webSocketCreated").await
             }
         }
 
@@ -28221,11 +28171,10 @@ pub mod network {
         }
 
         impl WebSocketFrameError {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.webSocketFrameError", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.webSocketFrameError").await
             }
         }
 
@@ -28242,11 +28191,10 @@ pub mod network {
         }
 
         impl WebSocketFrameReceived {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.webSocketFrameReceived", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.webSocketFrameReceived").await
             }
         }
 
@@ -28263,11 +28211,10 @@ pub mod network {
         }
 
         impl WebSocketFrameSent {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.webSocketFrameSent", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.webSocketFrameSent").await
             }
         }
 
@@ -28284,11 +28231,12 @@ pub mod network {
         }
 
         impl WebSocketHandshakeResponseReceived {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.webSocketHandshakeResponseReceived", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.webSocketHandshakeResponseReceived")
+                    .await
             }
         }
 
@@ -28307,11 +28255,12 @@ pub mod network {
         }
 
         impl WebSocketWillSendHandshakeRequest {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.webSocketWillSendHandshakeRequest", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.webSocketWillSendHandshakeRequest")
+                    .await
             }
         }
 
@@ -28330,11 +28279,10 @@ pub mod network {
         }
 
         impl WebTransportCreated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.webTransportCreated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.webTransportCreated").await
             }
         }
 
@@ -28349,11 +28297,12 @@ pub mod network {
         }
 
         impl WebTransportConnectionEstablished {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.webTransportConnectionEstablished", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.webTransportConnectionEstablished")
+                    .await
             }
         }
 
@@ -28368,11 +28317,10 @@ pub mod network {
         }
 
         impl WebTransportClosed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.webTransportClosed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.webTransportClosed").await
             }
         }
 
@@ -28391,11 +28339,10 @@ pub mod network {
         }
 
         impl DirectTcpSocketCreated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.directTCPSocketCreated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.directTCPSocketCreated").await
             }
         }
 
@@ -28415,11 +28362,10 @@ pub mod network {
         }
 
         impl DirectTcpSocketOpened {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.directTCPSocketOpened", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.directTCPSocketOpened").await
             }
         }
 
@@ -28434,11 +28380,10 @@ pub mod network {
         }
 
         impl DirectTcpSocketAborted {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.directTCPSocketAborted", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.directTCPSocketAborted").await
             }
         }
 
@@ -28452,11 +28397,10 @@ pub mod network {
         }
 
         impl DirectTcpSocketClosed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.directTCPSocketClosed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.directTCPSocketClosed").await
             }
         }
 
@@ -28471,11 +28415,12 @@ pub mod network {
         }
 
         impl DirectTcpSocketChunkSent {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.directTCPSocketChunkSent", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.directTCPSocketChunkSent")
+                    .await
             }
         }
 
@@ -28490,11 +28435,12 @@ pub mod network {
         }
 
         impl DirectTcpSocketChunkReceived {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.directTCPSocketChunkReceived", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.directTCPSocketChunkReceived")
+                    .await
             }
         }
 
@@ -28508,11 +28454,12 @@ pub mod network {
         }
 
         impl DirectUdpSocketJoinedMulticastGroup {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.directUDPSocketJoinedMulticastGroup", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.directUDPSocketJoinedMulticastGroup")
+                    .await
             }
         }
 
@@ -28526,11 +28473,12 @@ pub mod network {
         }
 
         impl DirectUdpSocketLeftMulticastGroup {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.directUDPSocketLeftMulticastGroup", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.directUDPSocketLeftMulticastGroup")
+                    .await
             }
         }
 
@@ -28546,11 +28494,10 @@ pub mod network {
         }
 
         impl DirectUdpSocketCreated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.directUDPSocketCreated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.directUDPSocketCreated").await
             }
         }
 
@@ -28570,11 +28517,10 @@ pub mod network {
         }
 
         impl DirectUdpSocketOpened {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.directUDPSocketOpened", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.directUDPSocketOpened").await
             }
         }
 
@@ -28589,11 +28535,10 @@ pub mod network {
         }
 
         impl DirectUdpSocketAborted {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.directUDPSocketAborted", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.directUDPSocketAborted").await
             }
         }
 
@@ -28607,11 +28552,10 @@ pub mod network {
         }
 
         impl DirectUdpSocketClosed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.directUDPSocketClosed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.directUDPSocketClosed").await
             }
         }
 
@@ -28626,11 +28570,12 @@ pub mod network {
         }
 
         impl DirectUdpSocketChunkSent {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.directUDPSocketChunkSent", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.directUDPSocketChunkSent")
+                    .await
             }
         }
 
@@ -28645,11 +28590,12 @@ pub mod network {
         }
 
         impl DirectUdpSocketChunkReceived {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.directUDPSocketChunkReceived", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.directUDPSocketChunkReceived")
+                    .await
             }
         }
 
@@ -28678,11 +28624,12 @@ pub mod network {
         }
 
         impl RequestWillBeSentExtraInfo {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.requestWillBeSentExtraInfo", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.requestWillBeSentExtraInfo")
+                    .await
             }
         }
 
@@ -28714,11 +28661,12 @@ pub mod network {
         }
 
         impl ResponseReceivedExtraInfo {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.responseReceivedExtraInfo", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.responseReceivedExtraInfo")
+                    .await
             }
         }
 
@@ -28734,11 +28682,12 @@ pub mod network {
         }
 
         impl ResponseReceivedEarlyHints {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.responseReceivedEarlyHints", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.responseReceivedEarlyHints")
+                    .await
             }
         }
 
@@ -28761,11 +28710,10 @@ pub mod network {
         }
 
         impl TrustTokenOperationDone {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.trustTokenOperationDone", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.trustTokenOperationDone").await
             }
         }
 
@@ -28776,11 +28724,10 @@ pub mod network {
         pub struct PolicyUpdated {}
 
         impl PolicyUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.policyUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.policyUpdated").await
             }
         }
 
@@ -28793,11 +28740,10 @@ pub mod network {
         }
 
         impl ReportingApiReportAdded {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.reportingApiReportAdded", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Network.reportingApiReportAdded").await
             }
         }
 
@@ -28809,11 +28755,12 @@ pub mod network {
         }
 
         impl ReportingApiReportUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.reportingApiReportUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.reportingApiReportUpdated")
+                    .await
             }
         }
 
@@ -28827,11 +28774,12 @@ pub mod network {
         }
 
         impl ReportingApiEndpointsChangedForOrigin {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.reportingApiEndpointsChangedForOrigin", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.reportingApiEndpointsChangedForOrigin")
+                    .await
             }
         }
 
@@ -28845,11 +28793,12 @@ pub mod network {
         }
 
         impl DeviceBoundSessionsAdded {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.deviceBoundSessionsAdded", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.deviceBoundSessionsAdded")
+                    .await
             }
         }
 
@@ -28874,11 +28823,12 @@ pub mod network {
         }
 
         impl DeviceBoundSessionEventOccurred {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Network.deviceBoundSessionEventOccurred", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Network.deviceBoundSessionEventOccurred")
+                    .await
             }
         }
     }
@@ -30365,11 +30315,10 @@ pub mod overlay {
         }
 
         impl InspectNodeRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Overlay.inspectNodeRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Overlay.inspectNodeRequested").await
             }
         }
 
@@ -30381,11 +30330,10 @@ pub mod overlay {
         }
 
         impl NodeHighlightRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Overlay.nodeHighlightRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Overlay.nodeHighlightRequested").await
             }
         }
 
@@ -30398,11 +30346,10 @@ pub mod overlay {
         }
 
         impl ScreenshotRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Overlay.screenshotRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Overlay.screenshotRequested").await
             }
         }
 
@@ -30412,11 +30359,10 @@ pub mod overlay {
         pub struct InspectModeCanceled {}
 
         impl InspectModeCanceled {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Overlay.inspectModeCanceled", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Overlay.inspectModeCanceled").await
             }
         }
     }
@@ -36087,11 +36033,10 @@ pub mod page {
         }
 
         impl DomContentEventFired {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.domContentEventFired", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.domContentEventFired").await
             }
         }
 
@@ -36110,11 +36055,10 @@ pub mod page {
         }
 
         impl FileChooserOpened {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.fileChooserOpened", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.fileChooserOpened").await
             }
         }
 
@@ -36131,11 +36075,10 @@ pub mod page {
         }
 
         impl FrameAttached {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.frameAttached", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.frameAttached").await
             }
         }
 
@@ -36149,11 +36092,12 @@ pub mod page {
         }
 
         impl FrameClearedScheduledNavigation {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.frameClearedScheduledNavigation", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Page.frameClearedScheduledNavigation")
+                    .await
             }
         }
 
@@ -36168,11 +36112,10 @@ pub mod page {
         }
 
         impl FrameDetached {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.frameDetached", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.frameDetached").await
             }
         }
 
@@ -36186,11 +36129,10 @@ pub mod page {
         }
 
         impl FrameSubtreeWillBeDetached {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.frameSubtreeWillBeDetached", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.frameSubtreeWillBeDetached").await
             }
         }
 
@@ -36206,11 +36148,10 @@ pub mod page {
         }
 
         impl FrameNavigated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.frameNavigated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.frameNavigated").await
             }
         }
 
@@ -36224,11 +36165,10 @@ pub mod page {
         }
 
         impl DocumentOpened {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.documentOpened", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.documentOpened").await
             }
         }
 
@@ -36238,11 +36178,10 @@ pub mod page {
         pub struct FrameResized {}
 
         impl FrameResized {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.frameResized", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.frameResized").await
             }
         }
 
@@ -36261,11 +36200,10 @@ pub mod page {
         }
 
         impl FrameStartedNavigating {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.frameStartedNavigating", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.frameStartedNavigating").await
             }
         }
 
@@ -36285,11 +36223,10 @@ pub mod page {
         }
 
         impl FrameRequestedNavigation {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.frameRequestedNavigation", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.frameRequestedNavigation").await
             }
         }
 
@@ -36309,11 +36246,10 @@ pub mod page {
         }
 
         impl FrameScheduledNavigation {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.frameScheduledNavigation", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.frameScheduledNavigation").await
             }
         }
 
@@ -36327,11 +36263,10 @@ pub mod page {
         }
 
         impl FrameStartedLoading {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.frameStartedLoading", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.frameStartedLoading").await
             }
         }
 
@@ -36345,11 +36280,10 @@ pub mod page {
         }
 
         impl FrameStoppedLoading {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.frameStoppedLoading", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.frameStoppedLoading").await
             }
         }
 
@@ -36370,11 +36304,10 @@ pub mod page {
         }
 
         impl DownloadWillBegin {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.downloadWillBegin", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.downloadWillBegin").await
             }
         }
 
@@ -36395,11 +36328,10 @@ pub mod page {
         }
 
         impl DownloadProgress {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.downloadProgress", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.downloadProgress").await
             }
         }
 
@@ -36409,11 +36341,10 @@ pub mod page {
         pub struct InterstitialHidden {}
 
         impl InterstitialHidden {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.interstitialHidden", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.interstitialHidden").await
             }
         }
 
@@ -36423,11 +36354,10 @@ pub mod page {
         pub struct InterstitialShown {}
 
         impl InterstitialShown {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.interstitialShown", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.interstitialShown").await
             }
         }
 
@@ -36445,11 +36375,10 @@ pub mod page {
         }
 
         impl JavascriptDialogClosed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.javascriptDialogClosed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.javascriptDialogClosed").await
             }
         }
 
@@ -36474,11 +36403,10 @@ pub mod page {
         }
 
         impl JavascriptDialogOpening {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.javascriptDialogOpening", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.javascriptDialogOpening").await
             }
         }
 
@@ -36495,11 +36423,10 @@ pub mod page {
         }
 
         impl LifecycleEvent {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.lifecycleEvent", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.lifecycleEvent").await
             }
         }
 
@@ -36520,11 +36447,10 @@ pub mod page {
         }
 
         impl BackForwardCacheNotUsed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.backForwardCacheNotUsed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.backForwardCacheNotUsed").await
             }
         }
 
@@ -36535,11 +36461,10 @@ pub mod page {
         }
 
         impl LoadEventFired {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.loadEventFired", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.loadEventFired").await
             }
         }
 
@@ -36557,11 +36482,10 @@ pub mod page {
         }
 
         impl NavigatedWithinDocument {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.navigatedWithinDocument", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.navigatedWithinDocument").await
             }
         }
 
@@ -36579,11 +36503,10 @@ pub mod page {
         }
 
         impl ScreencastFrame {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.screencastFrame", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.screencastFrame").await
             }
         }
 
@@ -36597,11 +36520,12 @@ pub mod page {
         }
 
         impl ScreencastVisibilityChanged {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.screencastVisibilityChanged", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Page.screencastVisibilityChanged")
+                    .await
             }
         }
 
@@ -36620,11 +36544,10 @@ pub mod page {
         }
 
         impl WindowOpen {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.windowOpen", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.windowOpen").await
             }
         }
 
@@ -36639,11 +36562,10 @@ pub mod page {
         }
 
         impl CompilationCacheProduced {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Page.compilationCacheProduced", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Page.compilationCacheProduced").await
             }
         }
     }
@@ -36867,11 +36789,10 @@ pub mod performance {
         }
 
         impl Metrics {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Performance.metrics", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Performance.metrics").await
             }
         }
     }
@@ -36991,11 +36912,12 @@ pub mod performance_timeline {
         }
 
         impl TimelineEventAdded {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("PerformanceTimeline.timelineEventAdded", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("PerformanceTimeline.timelineEventAdded")
+                    .await
             }
         }
     }
@@ -37871,11 +37793,10 @@ pub mod preload {
         }
 
         impl RuleSetUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Preload.ruleSetUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Preload.ruleSetUpdated").await
             }
         }
 
@@ -37886,11 +37807,10 @@ pub mod preload {
         }
 
         impl RuleSetRemoved {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Preload.ruleSetRemoved", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Preload.ruleSetRemoved").await
             }
         }
 
@@ -37906,11 +37826,12 @@ pub mod preload {
         }
 
         impl PreloadEnabledStateUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Preload.preloadEnabledStateUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Preload.preloadEnabledStateUpdated")
+                    .await
             }
         }
 
@@ -37929,11 +37850,10 @@ pub mod preload {
         }
 
         impl PrefetchStatusUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Preload.prefetchStatusUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Preload.prefetchStatusUpdated").await
             }
         }
 
@@ -37951,11 +37871,10 @@ pub mod preload {
         }
 
         impl PrerenderStatusUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Preload.prerenderStatusUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Preload.prerenderStatusUpdated").await
             }
         }
 
@@ -37968,11 +37887,12 @@ pub mod preload {
         }
 
         impl PreloadingAttemptSourcesUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Preload.preloadingAttemptSourcesUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Preload.preloadingAttemptSourcesUpdated")
+                    .await
             }
         }
     }
@@ -38435,11 +38355,10 @@ pub mod security {
         }
 
         impl CertificateError {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Security.certificateError", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Security.certificateError").await
             }
         }
 
@@ -38453,11 +38372,12 @@ pub mod security {
         }
 
         impl VisibleSecurityStateChanged {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Security.visibleSecurityStateChanged", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Security.visibleSecurityStateChanged")
+                    .await
             }
         }
 
@@ -38483,11 +38403,10 @@ pub mod security {
         }
 
         impl SecurityStateChanged {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Security.securityStateChanged", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Security.securityStateChanged").await
             }
         }
     }
@@ -38993,11 +38912,12 @@ pub mod service_worker {
         }
 
         impl WorkerErrorReported {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("ServiceWorker.workerErrorReported", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("ServiceWorker.workerErrorReported")
+                    .await
             }
         }
 
@@ -39008,11 +38928,12 @@ pub mod service_worker {
         }
 
         impl WorkerRegistrationUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("ServiceWorker.workerRegistrationUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("ServiceWorker.workerRegistrationUpdated")
+                    .await
             }
         }
 
@@ -39023,11 +38944,12 @@ pub mod service_worker {
         }
 
         impl WorkerVersionUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("ServiceWorker.workerVersionUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("ServiceWorker.workerVersionUpdated")
+                    .await
             }
         }
     }
@@ -39810,11 +39732,12 @@ pub mod smart_card_emulation {
         }
 
         impl EstablishContextRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("SmartCardEmulation.establishContextRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("SmartCardEmulation.establishContextRequested")
+                    .await
             }
         }
 
@@ -39827,11 +39750,12 @@ pub mod smart_card_emulation {
         }
 
         impl ReleaseContextRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("SmartCardEmulation.releaseContextRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("SmartCardEmulation.releaseContextRequested")
+                    .await
             }
         }
 
@@ -39844,11 +39768,12 @@ pub mod smart_card_emulation {
         }
 
         impl ListReadersRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("SmartCardEmulation.listReadersRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("SmartCardEmulation.listReadersRequested")
+                    .await
             }
         }
 
@@ -39864,11 +39789,12 @@ pub mod smart_card_emulation {
         }
 
         impl GetStatusChangeRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("SmartCardEmulation.getStatusChangeRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("SmartCardEmulation.getStatusChangeRequested")
+                    .await
             }
         }
 
@@ -39881,11 +39807,12 @@ pub mod smart_card_emulation {
         }
 
         impl CancelRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("SmartCardEmulation.cancelRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("SmartCardEmulation.cancelRequested")
+                    .await
             }
         }
 
@@ -39901,11 +39828,12 @@ pub mod smart_card_emulation {
         }
 
         impl ConnectRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("SmartCardEmulation.connectRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("SmartCardEmulation.connectRequested")
+                    .await
             }
         }
 
@@ -39919,11 +39847,12 @@ pub mod smart_card_emulation {
         }
 
         impl DisconnectRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("SmartCardEmulation.disconnectRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("SmartCardEmulation.disconnectRequested")
+                    .await
             }
         }
 
@@ -39938,11 +39867,12 @@ pub mod smart_card_emulation {
         }
 
         impl TransmitRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("SmartCardEmulation.transmitRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("SmartCardEmulation.transmitRequested")
+                    .await
             }
         }
 
@@ -39957,11 +39887,12 @@ pub mod smart_card_emulation {
         }
 
         impl ControlRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("SmartCardEmulation.controlRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("SmartCardEmulation.controlRequested")
+                    .await
             }
         }
 
@@ -39975,11 +39906,12 @@ pub mod smart_card_emulation {
         }
 
         impl GetAttribRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("SmartCardEmulation.getAttribRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("SmartCardEmulation.getAttribRequested")
+                    .await
             }
         }
 
@@ -39994,11 +39926,12 @@ pub mod smart_card_emulation {
         }
 
         impl SetAttribRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("SmartCardEmulation.setAttribRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("SmartCardEmulation.setAttribRequested")
+                    .await
             }
         }
 
@@ -40011,11 +39944,12 @@ pub mod smart_card_emulation {
         }
 
         impl StatusRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("SmartCardEmulation.statusRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("SmartCardEmulation.statusRequested")
+                    .await
             }
         }
 
@@ -40028,11 +39962,12 @@ pub mod smart_card_emulation {
         }
 
         impl BeginTransactionRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("SmartCardEmulation.beginTransactionRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("SmartCardEmulation.beginTransactionRequested")
+                    .await
             }
         }
 
@@ -40046,11 +39981,12 @@ pub mod smart_card_emulation {
         }
 
         impl EndTransactionRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("SmartCardEmulation.endTransactionRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("SmartCardEmulation.endTransactionRequested")
+                    .await
             }
         }
     }
@@ -42546,11 +42482,12 @@ pub mod storage {
         }
 
         impl CacheStorageContentUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Storage.cacheStorageContentUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Storage.cacheStorageContentUpdated")
+                    .await
             }
         }
 
@@ -42567,11 +42504,10 @@ pub mod storage {
         }
 
         impl CacheStorageListUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Storage.cacheStorageListUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Storage.cacheStorageListUpdated").await
             }
         }
 
@@ -42592,11 +42528,10 @@ pub mod storage {
         }
 
         impl IndexedDbContentUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Storage.indexedDBContentUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Storage.indexedDBContentUpdated").await
             }
         }
 
@@ -42613,11 +42548,10 @@ pub mod storage {
         }
 
         impl IndexedDbListUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Storage.indexedDBListUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Storage.indexedDBListUpdated").await
             }
         }
 
@@ -42640,11 +42574,10 @@ pub mod storage {
         }
 
         impl InterestGroupAccessed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Storage.interestGroupAccessed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Storage.interestGroupAccessed").await
             }
         }
 
@@ -42663,11 +42596,12 @@ pub mod storage {
         }
 
         impl InterestGroupAuctionEventOccurred {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Storage.interestGroupAuctionEventOccurred", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Storage.interestGroupAuctionEventOccurred")
+                    .await
             }
         }
 
@@ -42683,11 +42617,12 @@ pub mod storage {
         }
 
         impl InterestGroupAuctionNetworkRequestCreated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Storage.interestGroupAuctionNetworkRequestCreated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Storage.interestGroupAuctionNetworkRequestCreated")
+                    .await
             }
         }
 
@@ -42712,11 +42647,10 @@ pub mod storage {
         }
 
         impl SharedStorageAccessed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Storage.sharedStorageAccessed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Storage.sharedStorageAccessed").await
             }
         }
 
@@ -42741,14 +42675,12 @@ pub mod storage {
         }
 
         impl SharedStorageWorkletOperationExecutionFinished {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream(
-                    "Storage.sharedStorageWorkletOperationExecutionFinished",
-                    buffer,
-                )
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Storage.sharedStorageWorkletOperationExecutionFinished")
+                    .await
             }
         }
 
@@ -42759,11 +42691,12 @@ pub mod storage {
         }
 
         impl StorageBucketCreatedOrUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Storage.storageBucketCreatedOrUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Storage.storageBucketCreatedOrUpdated")
+                    .await
             }
         }
 
@@ -42774,11 +42707,10 @@ pub mod storage {
         }
 
         impl StorageBucketDeleted {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Storage.storageBucketDeleted", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Storage.storageBucketDeleted").await
             }
         }
 
@@ -42791,11 +42723,12 @@ pub mod storage {
         }
 
         impl AttributionReportingSourceRegistered {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Storage.attributionReportingSourceRegistered", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Storage.attributionReportingSourceRegistered")
+                    .await
             }
         }
 
@@ -42809,11 +42742,12 @@ pub mod storage {
         }
 
         impl AttributionReportingTriggerRegistered {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Storage.attributionReportingTriggerRegistered", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Storage.attributionReportingTriggerRegistered")
+                    .await
             }
         }
 
@@ -42831,11 +42765,12 @@ pub mod storage {
         }
 
         impl AttributionReportingReportSent {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Storage.attributionReportingReportSent", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Storage.attributionReportingReportSent")
+                    .await
             }
         }
 
@@ -42851,11 +42786,12 @@ pub mod storage {
         }
 
         impl AttributionReportingVerboseDebugReportSent {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Storage.attributionReportingVerboseDebugReportSent", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Storage.attributionReportingVerboseDebugReportSent")
+                    .await
             }
         }
     }
@@ -44162,11 +44098,10 @@ pub mod target {
         }
 
         impl AttachedToTarget {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Target.attachedToTarget", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Target.attachedToTarget").await
             }
         }
 
@@ -44183,11 +44118,10 @@ pub mod target {
         }
 
         impl DetachedFromTarget {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Target.detachedFromTarget", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Target.detachedFromTarget").await
             }
         }
 
@@ -44204,11 +44138,12 @@ pub mod target {
         }
 
         impl ReceivedMessageFromTarget {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Target.receivedMessageFromTarget", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Target.receivedMessageFromTarget")
+                    .await
             }
         }
 
@@ -44220,11 +44155,10 @@ pub mod target {
         }
 
         impl TargetCreated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Target.targetCreated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Target.targetCreated").await
             }
         }
 
@@ -44236,11 +44170,10 @@ pub mod target {
         }
 
         impl TargetDestroyed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Target.targetDestroyed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Target.targetDestroyed").await
             }
         }
 
@@ -44256,11 +44189,10 @@ pub mod target {
         }
 
         impl TargetCrashed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Target.targetCrashed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Target.targetCrashed").await
             }
         }
 
@@ -44272,11 +44204,10 @@ pub mod target {
         }
 
         impl TargetInfoChanged {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Target.targetInfoChanged", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Target.targetInfoChanged").await
             }
         }
     }
@@ -44357,11 +44288,10 @@ pub mod tethering {
         }
 
         impl Accepted {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Tethering.accepted", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Tethering.accepted").await
             }
         }
     }
@@ -44967,11 +44897,10 @@ pub mod tracing {
         }
 
         impl BufferUsage {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Tracing.bufferUsage", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Tracing.bufferUsage").await
             }
         }
 
@@ -44984,11 +44913,10 @@ pub mod tracing {
         }
 
         impl DataCollected {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Tracing.dataCollected", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Tracing.dataCollected").await
             }
         }
 
@@ -45007,11 +44935,10 @@ pub mod tracing {
         }
 
         impl TracingComplete {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Tracing.tracingComplete", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Tracing.tracingComplete").await
             }
         }
     }
@@ -45432,11 +45359,10 @@ pub mod web_audio {
         }
 
         impl ContextCreated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAudio.contextCreated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("WebAudio.contextCreated").await
             }
         }
 
@@ -45448,11 +45374,10 @@ pub mod web_audio {
         }
 
         impl ContextWillBeDestroyed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAudio.contextWillBeDestroyed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("WebAudio.contextWillBeDestroyed").await
             }
         }
 
@@ -45464,11 +45389,10 @@ pub mod web_audio {
         }
 
         impl ContextChanged {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAudio.contextChanged", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("WebAudio.contextChanged").await
             }
         }
 
@@ -45480,11 +45404,10 @@ pub mod web_audio {
         }
 
         impl AudioListenerCreated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAudio.audioListenerCreated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("WebAudio.audioListenerCreated").await
             }
         }
 
@@ -45497,11 +45420,12 @@ pub mod web_audio {
         }
 
         impl AudioListenerWillBeDestroyed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAudio.audioListenerWillBeDestroyed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("WebAudio.audioListenerWillBeDestroyed")
+                    .await
             }
         }
 
@@ -45513,11 +45437,10 @@ pub mod web_audio {
         }
 
         impl AudioNodeCreated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAudio.audioNodeCreated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("WebAudio.audioNodeCreated").await
             }
         }
 
@@ -45530,11 +45453,12 @@ pub mod web_audio {
         }
 
         impl AudioNodeWillBeDestroyed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAudio.audioNodeWillBeDestroyed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("WebAudio.audioNodeWillBeDestroyed")
+                    .await
             }
         }
 
@@ -45546,11 +45470,10 @@ pub mod web_audio {
         }
 
         impl AudioParamCreated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAudio.audioParamCreated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("WebAudio.audioParamCreated").await
             }
         }
 
@@ -45564,11 +45487,12 @@ pub mod web_audio {
         }
 
         impl AudioParamWillBeDestroyed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAudio.audioParamWillBeDestroyed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("WebAudio.audioParamWillBeDestroyed")
+                    .await
             }
         }
 
@@ -45584,11 +45508,10 @@ pub mod web_audio {
         }
 
         impl NodesConnected {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAudio.nodesConnected", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("WebAudio.nodesConnected").await
             }
         }
 
@@ -45604,11 +45527,10 @@ pub mod web_audio {
         }
 
         impl NodesDisconnected {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAudio.nodesDisconnected", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("WebAudio.nodesDisconnected").await
             }
         }
 
@@ -45623,11 +45545,10 @@ pub mod web_audio {
         }
 
         impl NodeParamConnected {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAudio.nodeParamConnected", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("WebAudio.nodeParamConnected").await
             }
         }
 
@@ -45642,11 +45563,10 @@ pub mod web_audio {
         }
 
         impl NodeParamDisconnected {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAudio.nodeParamDisconnected", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("WebAudio.nodeParamDisconnected").await
             }
         }
     }
@@ -46287,11 +46207,10 @@ pub mod web_authn {
         }
 
         impl CredentialAdded {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAuthn.credentialAdded", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("WebAuthn.credentialAdded").await
             }
         }
 
@@ -46304,11 +46223,10 @@ pub mod web_authn {
         }
 
         impl CredentialDeleted {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAuthn.credentialDeleted", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("WebAuthn.credentialDeleted").await
             }
         }
 
@@ -46321,11 +46239,10 @@ pub mod web_authn {
         }
 
         impl CredentialUpdated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAuthn.credentialUpdated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("WebAuthn.credentialUpdated").await
             }
         }
 
@@ -46338,11 +46255,10 @@ pub mod web_authn {
         }
 
         impl CredentialAsserted {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("WebAuthn.credentialAsserted", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("WebAuthn.credentialAsserted").await
             }
         }
     }
@@ -46589,11 +46505,10 @@ pub mod console {
         }
 
         impl MessageAdded {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Console.messageAdded", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Console.messageAdded").await
             }
         }
     }
@@ -48528,11 +48443,10 @@ pub mod debugger {
         }
 
         impl BreakpointResolved {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Debugger.breakpointResolved", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Debugger.breakpointResolved").await
             }
         }
 
@@ -48560,11 +48474,10 @@ pub mod debugger {
         }
 
         impl Paused {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Debugger.paused", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Debugger.paused").await
             }
         }
 
@@ -48574,11 +48487,10 @@ pub mod debugger {
         pub struct Resumed {}
 
         impl Resumed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Debugger.resumed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Debugger.resumed").await
             }
         }
 
@@ -48631,11 +48543,10 @@ pub mod debugger {
         }
 
         impl ScriptFailedToParse {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Debugger.scriptFailedToParse", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Debugger.scriptFailedToParse").await
             }
         }
 
@@ -48697,11 +48608,10 @@ pub mod debugger {
         }
 
         impl ScriptParsed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Debugger.scriptParsed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Debugger.scriptParsed").await
             }
         }
     }
@@ -49223,11 +49133,12 @@ pub mod heap_profiler {
         }
 
         impl AddHeapSnapshotChunk {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("HeapProfiler.addHeapSnapshotChunk", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("HeapProfiler.addHeapSnapshotChunk")
+                    .await
             }
         }
 
@@ -49240,11 +49151,10 @@ pub mod heap_profiler {
         }
 
         impl HeapStatsUpdate {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("HeapProfiler.heapStatsUpdate", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("HeapProfiler.heapStatsUpdate").await
             }
         }
 
@@ -49257,11 +49167,10 @@ pub mod heap_profiler {
         }
 
         impl LastSeenObjectId {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("HeapProfiler.lastSeenObjectId", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("HeapProfiler.lastSeenObjectId").await
             }
         }
 
@@ -49274,11 +49183,12 @@ pub mod heap_profiler {
         }
 
         impl ReportHeapSnapshotProgress {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("HeapProfiler.reportHeapSnapshotProgress", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("HeapProfiler.reportHeapSnapshotProgress")
+                    .await
             }
         }
 
@@ -49287,11 +49197,10 @@ pub mod heap_profiler {
         pub struct ResetProfiles {}
 
         impl ResetProfiles {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("HeapProfiler.resetProfiles", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("HeapProfiler.resetProfiles").await
             }
         }
     }
@@ -49678,11 +49587,10 @@ pub mod profiler {
         }
 
         impl ConsoleProfileFinished {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Profiler.consoleProfileFinished", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Profiler.consoleProfileFinished").await
             }
         }
 
@@ -49698,11 +49606,10 @@ pub mod profiler {
         }
 
         impl ConsoleProfileStarted {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Profiler.consoleProfileStarted", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Profiler.consoleProfileStarted").await
             }
         }
 
@@ -49720,11 +49627,12 @@ pub mod profiler {
         }
 
         impl PreciseCoverageDeltaUpdate {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Profiler.preciseCoverageDeltaUpdate", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Profiler.preciseCoverageDeltaUpdate")
+                    .await
             }
         }
     }
@@ -51941,11 +51849,10 @@ pub mod runtime {
         }
 
         impl BindingCalled {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Runtime.bindingCalled", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Runtime.bindingCalled").await
             }
         }
 
@@ -51970,11 +51877,10 @@ pub mod runtime {
         }
 
         impl ConsoleApiCalled {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Runtime.consoleAPICalled", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Runtime.consoleAPICalled").await
             }
         }
 
@@ -51989,11 +51895,10 @@ pub mod runtime {
         }
 
         impl ExceptionRevoked {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Runtime.exceptionRevoked", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Runtime.exceptionRevoked").await
             }
         }
 
@@ -52007,11 +51912,10 @@ pub mod runtime {
         }
 
         impl ExceptionThrown {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Runtime.exceptionThrown", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Runtime.exceptionThrown").await
             }
         }
 
@@ -52024,11 +51928,10 @@ pub mod runtime {
         }
 
         impl ExecutionContextCreated {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Runtime.executionContextCreated", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Runtime.executionContextCreated").await
             }
         }
 
@@ -52045,11 +51948,12 @@ pub mod runtime {
         }
 
         impl ExecutionContextDestroyed {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Runtime.executionContextDestroyed", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Runtime.executionContextDestroyed")
+                    .await
             }
         }
 
@@ -52059,11 +51963,12 @@ pub mod runtime {
         pub struct ExecutionContextsCleared {}
 
         impl ExecutionContextsCleared {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Runtime.executionContextsCleared", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target
+                    .event_stream("Runtime.executionContextsCleared")
+                    .await
             }
         }
 
@@ -52079,11 +51984,10 @@ pub mod runtime {
         }
 
         impl InspectRequested {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Runtime.inspectRequested", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Runtime.inspectRequested").await
             }
         }
     }

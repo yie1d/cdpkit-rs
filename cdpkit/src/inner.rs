@@ -1,7 +1,7 @@
 use crate::error::CdpError;
-use crate::listeners::{EventListeners, ListenerRegistration};
+use crate::listeners::{EventListeners, EventPatterns, ListenerId};
 use crate::types::Method;
-use crate::{EventBuffer, EventStream};
+use crate::{EventStream, RawEvent, RawEventStream};
 use futures::stream::Stream;
 use futures::{SinkExt, StreamExt};
 use serde::de::DeserializeOwned;
@@ -16,7 +16,6 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{debug, error, info, trace, warn};
 
-type RawEventStream = Pin<Box<dyn Stream<Item = Result<Arc<Value>, CdpError>> + Send>>;
 type ResponseSender = oneshot::Sender<Result<Value, CdpError>>;
 
 struct QueuedCommand {
@@ -27,17 +26,76 @@ struct QueuedCommand {
 
 struct RegisteredEventStream {
     _registration: ListenerRegistration,
-    inner: RawEventStream,
+    receiver: mpsc::UnboundedReceiver<Arc<RawEvent>>,
 }
 
 impl Stream for RegisteredEventStream {
-    type Item = Result<Arc<Value>, CdpError>;
+    type Item = Arc<RawEvent>;
 
     fn poll_next(
         mut self: Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<Self::Item>> {
-        self.inner.as_mut().poll_next(cx)
+        self.receiver.poll_recv(cx)
+    }
+}
+
+struct ListenerRegistration {
+    id: ListenerId,
+    control_tx: mpsc::UnboundedSender<ObservationControl>,
+}
+
+impl Drop for ListenerRegistration {
+    fn drop(&mut self) {
+        let _ = self
+            .control_tx
+            .send(ObservationControl::Unsubscribe(self.id));
+    }
+}
+
+struct SubscriptionAck {
+    registration: ListenerRegistration,
+    receiver: mpsc::UnboundedReceiver<Arc<RawEvent>>,
+}
+
+impl SubscriptionAck {
+    fn new(
+        receiver: mpsc::UnboundedReceiver<Arc<RawEvent>>,
+        id: ListenerId,
+        control_tx: mpsc::UnboundedSender<ObservationControl>,
+    ) -> Self {
+        Self {
+            registration: ListenerRegistration { id, control_tx },
+            receiver,
+        }
+    }
+}
+
+enum ObservationControl {
+    Subscribe {
+        patterns: EventPatterns,
+        session_id: Option<Arc<str>>,
+        control_tx: mpsc::UnboundedSender<ObservationControl>,
+        reply: oneshot::Sender<SubscriptionAck>,
+    },
+    Unsubscribe(ListenerId),
+}
+
+fn handle_observation_control(listeners: &mut EventListeners, control: ObservationControl) {
+    match control {
+        ObservationControl::Subscribe {
+            patterns,
+            session_id,
+            control_tx,
+            reply,
+        } => {
+            let (receiver, id) = listeners.add(patterns, session_id);
+            let ack = SubscriptionAck::new(receiver, id, control_tx);
+            if let Err(ack) = reply.send(ack) {
+                drop(ack);
+            }
+        }
+        ObservationControl::Unsubscribe(id) => listeners.remove(id),
     }
 }
 
@@ -78,6 +136,7 @@ const CLOSE_ACK_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub(crate) struct CDPInner {
     tx: mpsc::Sender<QueuedCommand>,
+    observation_tx: mpsc::UnboundedSender<ObservationControl>,
     shared: Arc<SharedConnectionState>,
     next_id: AtomicU64,
 }
@@ -90,7 +149,6 @@ impl Drop for CDPInner {
 
 struct SharedConnectionState {
     pending: Arc<Mutex<PendingRequests>>,
-    event_listeners: Arc<std::sync::RwLock<EventListeners>>,
     shutdown_requested: AtomicBool,
     shutdown_notify: Notify,
     finalized: AtomicBool,
@@ -102,11 +160,13 @@ struct SharedConnectionState {
 
 struct ConnectionTask {
     shared: Arc<SharedConnectionState>,
+    listeners: EventListeners,
 }
 
 enum ConnectionInput {
     Incoming(Option<Result<Message, tokio_tungstenite::tungstenite::Error>>),
     Outgoing(Option<QueuedCommand>),
+    Observation(Option<ObservationControl>),
 }
 
 enum IncomingMessage {
@@ -208,12 +268,12 @@ impl CDPInner {
         info!("Connected to CDP successfully");
 
         let (tx, rx) = mpsc::channel(WS_SEND_CAPACITY);
+        let (observation_tx, observation_rx) = mpsc::unbounded_channel();
 
         let (close_complete, close_complete_rx) = watch::channel(false);
 
         let shared = Arc::new(SharedConnectionState {
             pending: Arc::new(Mutex::new(PendingRequests::default())),
-            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
             shutdown_requested: AtomicBool::new(false),
             shutdown_notify: Notify::new(),
             finalized: AtomicBool::new(false),
@@ -224,13 +284,17 @@ impl CDPInner {
         });
         let inner = Arc::new(Self {
             tx,
+            observation_tx,
             shared: Arc::clone(&shared),
             next_id: AtomicU64::new(1),
         });
 
-        let connection_task = ConnectionTask { shared };
+        let connection_task = ConnectionTask {
+            shared,
+            listeners: EventListeners::new(),
+        };
         tokio::spawn(async move {
-            connection_task.run(ws, rx).await;
+            connection_task.run(ws, rx, observation_rx).await;
         });
 
         Ok(inner)
@@ -369,65 +433,60 @@ impl CDPInner {
         Ok(response)
     }
 
-    pub fn event_stream<T>(
+    pub async fn event_stream<T>(
         &self,
         event_name: &str,
         session_id: Option<String>,
-        buffer: EventBuffer,
-    ) -> EventStream<T>
+    ) -> Result<EventStream<T>, CdpError>
     where
         T: DeserializeOwned + Send + 'static,
     {
-        let event_name: Arc<str> = event_name.into();
+        let stream = self.observe([event_name], session_id).await?;
+        Ok(EventStream::new(Box::pin(stream.map(|event| {
+            serde_json::from_value((*event.params).clone()).map_err(Into::into)
+        }))))
+    }
 
-        debug!(event = %event_name, "Subscribing to event");
-
-        let (receiver, registration) = EventListeners::register(
-            &self.shared.event_listeners,
-            &event_name,
-            session_id,
-            buffer,
-        );
-
-        let capacity = receiver.capacity();
-        let event_name = Arc::clone(&event_name);
-        let stream = futures::stream::unfold(
-            (receiver, false),
-            move |(mut receiver, overflow_emitted)| {
-                let event_name = Arc::clone(&event_name);
-                async move {
-                    if let Some(value) = receiver.recv().await {
-                        return Some((Ok(value), (receiver, overflow_emitted)));
-                    }
-
-                    if !overflow_emitted && receiver.overflowed() {
-                        let error = CdpError::EventStreamOverflow {
-                            event: event_name.to_string(),
-                            capacity: capacity.expect("only bounded streams can overflow"),
-                        };
-                        return Some((Err(error), (receiver, true)));
-                    }
-
-                    None
-                }
-            },
-        );
-        let rx_stream: RawEventStream = Box::pin(stream);
-
-        let registered_stream = RegisteredEventStream {
-            _registration: registration,
-            inner: rx_stream,
+    pub async fn observe<I, S>(
+        &self,
+        patterns: I,
+        session_id: Option<String>,
+    ) -> Result<RawEventStream, CdpError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let patterns = EventPatterns::parse(patterns)?;
+        if self.shared.shutdown_requested.load(Ordering::Acquire) {
+            return Err(CdpError::ConnectionClosed);
+        }
+        let (reply, response) = oneshot::channel();
+        self.observation_tx
+            .send(ObservationControl::Subscribe {
+                patterns,
+                session_id: session_id.map(Arc::from),
+                control_tx: self.observation_tx.clone(),
+                reply,
+            })
+            .map_err(|_| CdpError::ConnectionClosed)?;
+        let ack = response.await.map_err(|_| CdpError::ConnectionClosed)?;
+        let registered = RegisteredEventStream {
+            _registration: ack.registration,
+            receiver: ack.receiver,
         };
-
-        EventStream::new(Box::pin(registered_stream.map(move |value| {
-            value.and_then(|value| serde_json::from_value((*value).clone()).map_err(Into::into))
-        })))
+        Ok(RawEventStream::new(Box::pin(
+            registered.map(|event| (*event).clone()),
+        )))
     }
 }
 
 impl ConnectionTask {
-    async fn run<S>(&self, mut ws: S, mut rx: mpsc::Receiver<QueuedCommand>)
-    where
+    async fn run<S>(
+        mut self,
+        mut ws: S,
+        mut rx: mpsc::Receiver<QueuedCommand>,
+        mut observation_rx: mpsc::UnboundedReceiver<ObservationControl>,
+    ) where
         S: futures::Sink<Message, Error = tokio_tungstenite::tungstenite::Error>
             + Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
             + Unpin,
@@ -438,7 +497,8 @@ impl ConnectionTask {
                 break graceful_shutdown(&mut ws).await;
             }
 
-            let shutdown = self.shared.shutdown_notify.notified();
+            let shared = Arc::clone(&self.shared);
+            let shutdown = shared.shutdown_notify.notified();
             tokio::pin!(shutdown);
             let input = tokio::select! {
                 biased;
@@ -449,6 +509,7 @@ impl ConnectionTask {
                     tokio::select! {
                         msg = ws.next() => ConnectionInput::Incoming(msg),
                         msg = rx.recv() => ConnectionInput::Outgoing(msg),
+                        control = observation_rx.recv() => ConnectionInput::Observation(control),
                     }
                 } => input,
             };
@@ -537,6 +598,13 @@ impl ConnectionTask {
                         break graceful_shutdown(&mut ws).await;
                     }
                 },
+                ConnectionInput::Observation(control) => match control {
+                    Some(control) => handle_observation_control(&mut self.listeners, control),
+                    None => {
+                        debug!("All observation senders dropped, shutting down");
+                        break graceful_shutdown(&mut ws).await;
+                    }
+                },
             }
         };
 
@@ -544,7 +612,7 @@ impl ConnectionTask {
         self.shared.finalize(exit_reason);
     }
 
-    fn handle_message(&self, value: Value) -> Result<(), String> {
+    fn handle_message(&mut self, value: Value) -> Result<(), String> {
         match parse_incoming_message(value)? {
             IncomingMessage::Response { id, result } => {
                 let response_sender = {
@@ -570,14 +638,8 @@ impl ConnectionTask {
                 session_id,
             } => {
                 trace!(event = method, "Dispatching event");
-                self.shared
-                    .event_listeners
-                    .write()
-                    .unwrap_or_else(|e| {
-                        warn!("EventListeners RwLock was poisoned, recovering");
-                        e.into_inner()
-                    })
-                    .dispatch(&method, session_id.as_deref(), Arc::new(params));
+                self.listeners
+                    .dispatch(RawEvent::new(method, session_id, params));
             }
         }
         Ok(())
@@ -669,14 +731,6 @@ impl SharedConnectionState {
             let _ = tx.send(Err(CdpError::ConnectionClosed));
         }
 
-        self.event_listeners
-            .write()
-            .unwrap_or_else(|e| {
-                warn!("EventListeners RwLock was poisoned, recovering");
-                e.into_inner()
-            })
-            .clear();
-
         *self.close_reason.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason);
         let _ = self.close_complete.send(true);
     }
@@ -690,6 +744,51 @@ mod tests {
     use std::task::{Context, Poll};
     use tokio::net::TcpListener;
     use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn dropping_buffered_subscription_ack_requests_unsubscribe() {
+        let mut listeners = EventListeners::new();
+        let (receiver, id) = listeners.add(EventPatterns::parse(["Test.event"]).unwrap(), None);
+        let (control_tx, mut control_rx) = mpsc::unbounded_channel();
+        let ack = SubscriptionAck::new(receiver, id, control_tx);
+        let (reply, response) = oneshot::channel();
+
+        assert!(reply.send(ack).is_ok());
+        drop(response);
+
+        let control = tokio::time::timeout(Duration::from_millis(100), control_rx.recv())
+            .await
+            .expect("dropping a buffered ACK did not request listener cleanup")
+            .expect("observation control channel closed");
+        assert!(matches!(control, ObservationControl::Unsubscribe(actual) if actual == id));
+    }
+
+    #[tokio::test]
+    async fn observation_control_removes_listener_after_buffered_ack_is_cancelled() {
+        let mut listeners = EventListeners::new();
+        let (control_tx, mut control_rx) = mpsc::unbounded_channel();
+        let (reply, response) = oneshot::channel();
+
+        handle_observation_control(
+            &mut listeners,
+            ObservationControl::Subscribe {
+                patterns: EventPatterns::parse(["Test.event"]).unwrap(),
+                session_id: None,
+                control_tx,
+                reply,
+            },
+        );
+        assert_eq!(listeners.len(), 1);
+
+        drop(response);
+        let unsubscribe = tokio::time::timeout(Duration::from_millis(100), control_rx.recv())
+            .await
+            .expect("buffered ACK cancellation did not request cleanup")
+            .expect("observation control channel closed");
+        handle_observation_control(&mut listeners, unsubscribe);
+
+        assert_eq!(listeners.len(), 0);
+    }
 
     struct PendingWebSocket;
 
@@ -894,7 +993,6 @@ mod tests {
         let (close_complete, close_complete_rx) = watch::channel(false);
         let shared = Arc::new(SharedConnectionState {
             pending: Arc::new(Mutex::new(PendingRequests::default())),
-            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
             shutdown_requested: AtomicBool::new(false),
             shutdown_notify: Notify::new(),
             finalized: AtomicBool::new(false),
@@ -919,23 +1017,28 @@ mod tests {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let reads = Arc::new(AtomicUsize::new(0));
         let reads_before_send = Arc::new(AtomicUsize::new(usize::MAX));
+        let (_observation_tx, observation_rx) = mpsc::unbounded_channel();
         let task = tokio::spawn({
             let shared = Arc::clone(&shared);
             let sent = Arc::clone(&sent);
             let reads = Arc::clone(&reads);
             let reads_before_send = Arc::clone(&reads_before_send);
             async move {
-                ConnectionTask { shared }
-                    .run(
-                        AlwaysReadableWebSocket {
-                            sent,
-                            remaining_reads: 10_000,
-                            reads,
-                            reads_before_send,
-                        },
-                        command_rx,
-                    )
-                    .await;
+                ConnectionTask {
+                    shared,
+                    listeners: EventListeners::new(),
+                }
+                .run(
+                    AlwaysReadableWebSocket {
+                        sent,
+                        remaining_reads: 10_000,
+                        reads,
+                        reads_before_send,
+                    },
+                    command_rx,
+                    observation_rx,
+                )
+                .await;
             }
         });
 
@@ -985,7 +1088,6 @@ mod tests {
         let (close_complete, close_complete_rx) = watch::channel(false);
         let shared = SharedConnectionState {
             pending: Arc::new(Mutex::new(PendingRequests::default())),
-            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
             shutdown_requested: AtomicBool::new(false),
             shutdown_notify: Notify::new(),
             finalized: AtomicBool::new(false),
@@ -1011,7 +1113,6 @@ mod tests {
         let (close_complete, close_complete_rx) = watch::channel(false);
         let shared = Arc::new(SharedConnectionState {
             pending: Arc::new(Mutex::new(PendingRequests::default())),
-            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
             shutdown_requested: AtomicBool::new(false),
             shutdown_notify: Notify::new(),
             finalized: AtomicBool::new(false),
@@ -1021,8 +1122,10 @@ mod tests {
             close_reason: Mutex::new(None),
         });
         let (tx, rx) = mpsc::channel(1);
+        let (observation_tx, observation_rx) = mpsc::unbounded_channel();
         let inner = Arc::new(CDPInner {
             tx,
+            observation_tx,
             shared: Arc::clone(&shared),
             next_id: AtomicU64::new(2),
         });
@@ -1042,6 +1145,7 @@ mod tests {
         let (write_started_tx, write_started_rx) = oneshot::channel();
         let connection_task = ConnectionTask {
             shared: Arc::clone(&shared),
+            listeners: EventListeners::new(),
         };
         let connection = tokio::spawn(async move {
             connection_task
@@ -1050,6 +1154,7 @@ mod tests {
                         write_started: Some(write_started_tx),
                     },
                     rx,
+                    observation_rx,
                 )
                 .await;
         });
@@ -1079,7 +1184,6 @@ mod tests {
         let (close_complete, close_complete_rx) = watch::channel(false);
         let shared = Arc::new(SharedConnectionState {
             pending: Arc::new(Mutex::new(PendingRequests::default())),
-            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
             shutdown_requested: AtomicBool::new(false),
             shutdown_notify: Notify::new(),
             finalized: AtomicBool::new(false),
@@ -1090,7 +1194,9 @@ mod tests {
         });
         let connection_task = ConnectionTask {
             shared: Arc::clone(&shared),
+            listeners: EventListeners::new(),
         };
+        let (_observation_tx, observation_rx) = mpsc::unbounded_channel();
         let (first_tx, _first_rx) = oneshot::channel();
         let (second_tx, _second_rx) = oneshot::channel();
         {
@@ -1107,7 +1213,9 @@ mod tests {
         .unwrap();
 
         let connection = tokio::spawn(async move {
-            connection_task.run(PendingWebSocket, rx).await;
+            connection_task
+                .run(PendingWebSocket, rx, observation_rx)
+                .await;
         });
 
         while tx.capacity() == 0 {
@@ -1156,7 +1264,6 @@ mod tests {
         let (close_complete, close_complete_rx) = watch::channel(false);
         let shared = SharedConnectionState {
             pending: Arc::new(Mutex::new(PendingRequests::default())),
-            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
             shutdown_requested: AtomicBool::new(false),
             shutdown_notify: Notify::new(),
             finalized: AtomicBool::new(false),
@@ -1177,63 +1284,6 @@ mod tests {
             Some(crate::CloseReason::Normal)
         );
         assert!(*shared._close_complete_rx.borrow());
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn unregister_dropped_event_stream_without_dispatch() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let (release_tx, release_rx) = oneshot::channel();
-
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
-            release_rx.await.unwrap();
-            ws.close(None).await.unwrap();
-        });
-
-        let inner = CDPInner::connect(
-            &format!("ws://127.0.0.1:{}", addr.port()),
-            Duration::from_secs(2),
-        )
-        .await
-        .unwrap();
-        let events = inner.event_stream::<Value>(
-            "Test.event",
-            None,
-            EventBuffer::Bounded(std::num::NonZeroUsize::new(1).unwrap()),
-        );
-
-        assert_eq!(
-            inner
-                .shared
-                .event_listeners
-                .read()
-                .unwrap_or_else(|error| error.into_inner())
-                .listener_count("Test.event"),
-            1
-        );
-
-        drop(events);
-
-        assert_eq!(
-            inner
-                .shared
-                .event_listeners
-                .read()
-                .unwrap_or_else(|error| error.into_inner())
-                .listener_count("Test.event"),
-            0
-        );
-        assert!(!inner
-            .shared
-            .event_listeners
-            .read()
-            .unwrap_or_else(|error| error.into_inner())
-            .contains_event("Test.event"));
-
-        release_tx.send(()).unwrap();
-        server.await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1328,7 +1378,6 @@ mod tests {
         let (close_complete, close_complete_rx) = watch::channel(false);
         let shared = Arc::new(SharedConnectionState {
             pending: Arc::new(Mutex::new(PendingRequests::default())),
-            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
             shutdown_requested: AtomicBool::new(false),
             shutdown_notify: Notify::new(),
             finalized: AtomicBool::new(false),
@@ -1338,8 +1387,10 @@ mod tests {
             close_reason: Mutex::new(None),
         });
         let (tx, _rx) = mpsc::channel(1);
+        let (observation_tx, _observation_rx) = mpsc::unbounded_channel();
         let inner = Arc::new(CDPInner {
             tx,
+            observation_tx,
             shared,
             next_id: AtomicU64::new(1),
         });
@@ -1372,7 +1423,6 @@ mod tests {
         let (close_complete, close_complete_rx) = watch::channel(false);
         let shared = Arc::new(SharedConnectionState {
             pending: Arc::new(Mutex::new(PendingRequests::default())),
-            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
             shutdown_requested: AtomicBool::new(false),
             shutdown_notify: Notify::new(),
             finalized: AtomicBool::new(false),
@@ -1407,10 +1457,12 @@ mod tests {
 
         let connection_task = ConnectionTask {
             shared: Arc::clone(&shared),
+            listeners: EventListeners::new(),
         };
+        let (_observation_tx, observation_rx) = mpsc::unbounded_channel();
         tokio::time::timeout(
             Duration::from_millis(1500),
-            connection_task.run(websocket, rx),
+            connection_task.run(websocket, rx, observation_rx),
         )
         .await
         .expect("connection task did not finish after draining the queue");
@@ -1432,7 +1484,6 @@ mod tests {
         let (close_complete, close_complete_rx) = watch::channel(false);
         let shared = Arc::new(SharedConnectionState {
             pending: Arc::new(Mutex::new(PendingRequests::default())),
-            event_listeners: Arc::new(std::sync::RwLock::new(EventListeners::new())),
             shutdown_requested: AtomicBool::new(false),
             shutdown_notify: Notify::new(),
             finalized: AtomicBool::new(false),
@@ -1459,10 +1510,12 @@ mod tests {
 
         let connection_task = ConnectionTask {
             shared: Arc::clone(&shared),
+            listeners: EventListeners::new(),
         };
+        let (_observation_tx, observation_rx) = mpsc::unbounded_channel();
         tokio::time::timeout(
             Duration::from_millis(200),
-            connection_task.run(PendingWebSocket, rx),
+            connection_task.run(PendingWebSocket, rx, observation_rx),
         )
         .await
         .expect("write deadline did not stop the connection task");
@@ -1551,72 +1604,6 @@ mod tests {
         assert_eq!(response, serde_json::json!({"current": true}));
         wait_for_pending_len(&inner, 0).await;
         server.await.unwrap();
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn closed_waits_until_listener_cleanup_finishes() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let (trigger_tx, trigger_rx) = oneshot::channel();
-
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
-            trigger_rx.await.unwrap();
-            ws.send(Message::Close(None)).await.unwrap();
-        });
-
-        let inner = CDPInner::connect(
-            &format!("ws://127.0.0.1:{}", addr.port()),
-            Duration::from_secs(2),
-        )
-        .await
-        .unwrap();
-        let mut events = inner.event_stream::<Value>(
-            "Test.event",
-            None,
-            EventBuffer::Bounded(std::num::NonZeroUsize::new(1).unwrap()),
-        );
-
-        let mut closed = Box::pin(inner.closed());
-        assert!(futures::poll!(&mut closed).is_pending());
-
-        let event_listeners = Arc::clone(&inner.shared.event_listeners);
-        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let lock_holder = std::thread::spawn(move || {
-            let _listeners = event_listeners.write().unwrap_or_else(|e| e.into_inner());
-            locked_tx.send(()).unwrap();
-            release_rx.recv().unwrap();
-        });
-        locked_rx.recv().unwrap();
-        trigger_tx.send(()).unwrap();
-
-        while !inner.is_closed() {
-            tokio::task::yield_now().await;
-        }
-
-        assert!(
-            tokio::time::timeout(Duration::from_millis(100), &mut closed)
-                .await
-                .is_err(),
-            "closed() resolved before listener cleanup could acquire its lock"
-        );
-        assert!(
-            inner.close_reason().is_none(),
-            "close reason was published before listener cleanup finished"
-        );
-
-        release_tx.send(()).unwrap();
-        lock_holder.join().unwrap();
-        tokio::time::timeout(Duration::from_secs(2), &mut closed)
-            .await
-            .unwrap();
-        server.await.unwrap();
-
-        assert!(inner.close_reason().is_some());
-        assert!(lock_pending(&inner.shared.pending).entries.is_empty());
-        assert!(events.next().await.is_none());
     }
 
     #[tokio::test]

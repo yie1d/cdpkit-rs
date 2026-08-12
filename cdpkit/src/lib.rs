@@ -26,7 +26,6 @@ pub use types::Method;
 pub use protocol::*;
 
 use inner::CDPInner;
-use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -47,7 +46,29 @@ pub enum CloseReason {
 /// Default timeout for the WebSocket handshake during connection (30 seconds).
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// A CDP event stream using the subscription's explicit [`EventBuffer`] policy.
+/// An inbound CDP event before protocol-specific deserialization.
+#[derive(Debug, Clone)]
+pub struct RawEvent {
+    pub method: Arc<str>,
+    pub session_id: Option<Arc<str>>,
+    pub params: Arc<serde_json::Value>,
+}
+
+impl RawEvent {
+    pub(crate) fn new(
+        method: impl Into<Arc<str>>,
+        session_id: Option<impl Into<Arc<str>>>,
+        params: serde_json::Value,
+    ) -> Self {
+        Self {
+            method: method.into(),
+            session_id: session_id.map(Into::into),
+            params: Arc::new(params),
+        }
+    }
+}
+
+/// A typed CDP event stream.
 pub struct EventStream<T> {
     inner: Pin<Box<dyn futures::Stream<Item = Result<T, CdpError>> + Send>>,
 }
@@ -68,21 +89,30 @@ impl<T> futures::Stream for EventStream<T> {
     }
 }
 
-/// Buffering policy for event subscriptions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum EventBuffer {
-    /// Retain all locally delivered events. Consumers must drain promptly.
-    #[default]
-    Unbounded,
-    /// Fail this subscription when its non-zero local capacity is exceeded.
-    Bounded(NonZeroUsize),
+/// A stream of raw inbound CDP events.
+pub struct RawEventStream {
+    inner: Pin<Box<dyn futures::Stream<Item = RawEvent> + Send>>,
+}
+
+impl RawEventStream {
+    pub(crate) fn new(inner: Pin<Box<dyn futures::Stream<Item = RawEvent> + Send>>) -> Self {
+        Self { inner }
+    }
+}
+
+impl futures::Stream for RawEventStream {
+    type Item = RawEvent;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.inner.as_mut().poll_next(cx)
+    }
 }
 
 /// Sealed trait module — prevents external implementations of [`Sender`].
 #[allow(private_interfaces)]
 mod sealed {
     use crate::inner::CDPInner;
-    use crate::{EventBuffer, EventStream};
+    use crate::{CdpError, EventStream};
     use serde::de::DeserializeOwned;
     use std::sync::Arc;
 
@@ -100,48 +130,41 @@ mod sealed {
         }
     }
 
-    impl Sealed for crate::Session<'_> {
+    impl Sealed for crate::Session {
         fn session_id(&self) -> Option<&str> {
             Some(&self.session_id)
         }
         fn inner(&self) -> &Arc<CDPInner> {
-            &self.cdp.inner
-        }
-    }
-
-    impl Sealed for crate::OwnedSession {
-        fn session_id(&self) -> Option<&str> {
-            Some(&self.session_id)
-        }
-        fn inner(&self) -> &Arc<CDPInner> {
-            &self.cdp.inner
+            &self.inner
         }
     }
 
     pub trait GeneratedEventBridge: Sealed {
-        fn event_stream<T>(&self, event_name: &str, buffer: EventBuffer) -> EventStream<T>
+        fn event_stream<'a, T>(
+            &'a self,
+            event_name: &'a str,
+        ) -> impl std::future::Future<Output = Result<EventStream<T>, CdpError>> + Send + 'a
         where
             T: DeserializeOwned + Send + 'static,
+            Self: Sync,
         {
-            Sealed::inner(self).event_stream(
-                event_name,
-                Sealed::session_id(self).map(str::to_owned),
-                buffer,
-            )
+            async move {
+                Sealed::inner(self)
+                    .event_stream(event_name, Sealed::session_id(self).map(str::to_owned))
+                    .await
+            }
         }
     }
 
     impl GeneratedEventBridge for crate::CDP {}
-    impl GeneratedEventBridge for crate::Session<'_> {}
-    impl GeneratedEventBridge for crate::OwnedSession {}
+    impl GeneratedEventBridge for crate::Session {}
 }
 
 /// Trait for types that can send CDP commands and subscribe to events.
 ///
 /// Implemented by:
 /// - [`CDP`] — sends at browser level (no session)
-/// - [`Session`] — sends within a specific session (borrowed)
-/// - [`OwnedSession`] — sends within a specific session (owned, `Send + 'static`)
+/// - [`Session`] — sends within a specific owned session handle
 pub trait Sender: sealed::Sealed + sealed::GeneratedEventBridge {
     /// Send a typed CDP command.
     fn send_cmd<C: Method>(
@@ -177,8 +200,7 @@ pub trait Sender: sealed::Sealed + sealed::GeneratedEventBridge {
 }
 
 impl Sender for CDP {}
-impl Sender for Session<'_> {}
-impl Sender for OwnedSession {}
+impl Sender for Session {}
 
 struct DiscoveryEndpoint {
     connect_addr: String,
@@ -258,65 +280,46 @@ impl Clone for CDP {
     }
 }
 
-/// A CDP session bound to a specific target (borrowed).
-///
-/// Created via [`CDP::session()`]. Cannot be sent across `tokio::spawn` boundaries.
-/// Use [`OwnedSession`] if you need `'static` lifetime.
-pub struct Session<'a> {
-    cdp: &'a CDP,
+/// An owned CDP session bound to a specific target.
+#[derive(Clone)]
+pub struct Session {
+    inner: Arc<CDPInner>,
     session_id: String,
 }
 
-impl Session<'_> {
+impl Session {
     /// Get the session ID.
     pub fn id(&self) -> &str {
         &self.session_id
     }
 
-    /// Subscribe to a CDP event stream with an explicit buffering policy.
-    pub fn event_stream<T>(&self, event_name: &str, buffer: EventBuffer) -> EventStream<T>
+    /// Observe raw events whose top-level `sessionId` exactly matches this session.
+    ///
+    /// All event streams created from a [`Session`], including generated
+    /// `Event::subscribe(&session)` streams and raw `Session::observe(...)` streams, use this same
+    /// top-level filter. They do not interpret target lifecycle events or end automatically when
+    /// the target detaches. In particular, `Target.detachedFromTarget` may be delivered at
+    /// connection scope with the detached session ID inside `params`; observe it through
+    /// [`CDP::observe`] or generated `Event::subscribe(&cdp)` when lifecycle tracking is required.
+    pub async fn observe<I, S>(&self, patterns: I) -> Result<RawEventStream, CdpError>
     where
-        T: serde::de::DeserializeOwned + Send + 'static,
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
     {
-        self.cdp
-            .inner
-            .event_stream(event_name, Some(self.session_id.clone()), buffer)
-    }
-}
-
-/// An owned CDP session that can be sent across task boundaries.
-///
-/// Created via [`CDP::owned_session()`]. Holds a clone of the `CDP` handle
-/// (which is cheap — just an Arc increment) so it satisfies `Send + 'static`.
-pub struct OwnedSession {
-    cdp: CDP,
-    session_id: String,
-}
-
-impl OwnedSession {
-    /// Get the session ID.
-    pub fn id(&self) -> &str {
-        &self.session_id
-    }
-
-    /// Subscribe to a CDP event stream with an explicit buffering policy.
-    pub fn event_stream<T>(&self, event_name: &str, buffer: EventBuffer) -> EventStream<T>
-    where
-        T: serde::de::DeserializeOwned + Send + 'static,
-    {
-        self.cdp
-            .inner
-            .event_stream(event_name, Some(self.session_id.clone()), buffer)
+        self.inner
+            .observe(patterns, Some(self.session_id.clone()))
+            .await
     }
 }
 
 impl CDP {
-    /// Subscribe to a CDP event stream with an explicit buffering policy.
-    pub fn event_stream<T>(&self, event_name: &str, buffer: EventBuffer) -> EventStream<T>
+    /// Observe raw events delivered anywhere on this CDP connection.
+    pub async fn observe<I, S>(&self, patterns: I) -> Result<RawEventStream, CdpError>
     where
-        T: serde::de::DeserializeOwned + Send + 'static,
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
     {
-        self.inner.event_stream(event_name, None, buffer)
+        self.inner.observe(patterns, None).await
     }
 
     /// Connect to Chrome through HTTP discovery (most common usage).
@@ -414,18 +417,10 @@ impl CDP {
         self.inner.is_closed()
     }
 
-    /// Create a borrowed session bound to a specific target.
-    pub fn session(&self, session_id: impl Into<String>) -> Session<'_> {
+    /// Create an owned session bound to a specific target.
+    pub fn session(&self, session_id: impl Into<String>) -> Session {
         Session {
-            cdp: self,
-            session_id: session_id.into(),
-        }
-    }
-
-    /// Create an owned session that can be sent across task boundaries.
-    pub fn owned_session(&self, session_id: impl Into<String>) -> OwnedSession {
-        OwnedSession {
-            cdp: self.clone(),
+            inner: Arc::clone(&self.inner),
             session_id: session_id.into(),
         }
     }

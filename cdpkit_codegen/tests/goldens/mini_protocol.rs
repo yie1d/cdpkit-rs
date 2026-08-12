@@ -239,11 +239,10 @@ pub mod target {
         }
 
         impl AttachedToTarget {
-            pub fn subscribe(
+            pub async fn subscribe(
                 target: &(impl crate::Sender + Sync),
-                buffer: crate::EventBuffer,
-            ) -> crate::EventStream<Self> {
-                target.event_stream("Target.attachedToTarget", buffer)
+            ) -> Result<crate::EventStream<Self>, crate::CdpError> {
+                target.event_stream("Target.attachedToTarget").await
             }
         }
 
