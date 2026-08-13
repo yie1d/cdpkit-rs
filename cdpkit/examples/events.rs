@@ -1,14 +1,13 @@
 // Event handling example: Listen to multiple CDP events
 mod support;
 
-use cdpkit::{page, target, CDP};
+use cdpkit::{page, target};
 use futures::StreamExt;
 use std::io;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let host = std::env::var("CDP_HOST").unwrap_or_else(|_| "localhost:9222".to_string());
-    let cdp = CDP::connect(&host).await?;
+    let cdp = support::connect().await?;
     println!("Connected to Chrome");
 
     // Create and attach to page
@@ -30,12 +29,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Navigate to first page
         println!("Navigating to https://example.com");
-        page::methods::Navigate::new("https://example.com")
-            .send(&session)
-            .await?;
+        support::navigate(&session, "https://example.com").await?;
 
         // Listen to events with a short timeout, then navigate again
         println!("Listening to events...");
+        // This counter records the order in which this select loop consumes events. Separate
+        // typed streams do not expose a global ConnectionTask receive order across streams.
         let mut event_count = 0;
         let mut navigated_second = false;
         let timeout = tokio::time::sleep(tokio::time::Duration::from_secs(5));
@@ -55,9 +54,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if !navigated_second {
                         navigated_second = true;
                         println!("Navigating to https://rust-lang.org");
-                        page::methods::Navigate::new("https://rust-lang.org")
-                            .send(&session)
-                            .await?;
+                        support::navigate(&session, "https://rust-lang.org").await?;
                     }
                 }
                 event = nav_events.next() => {
@@ -69,7 +66,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     println!("[{}] Frame navigated: {:?}", event_count, event.frame.url);
                 }
                 _ = &mut timeout => {
-                    println!("Timeout reached after {} events", event_count);
+                    println!(
+                        "Timeout reached after consuming {} events across the typed streams",
+                        event_count
+                    );
                     break;
                 }
             }

@@ -1,15 +1,14 @@
 // Network monitoring example: Monitor network requests and responses
 mod support;
 
-use cdpkit::{network, page, target, CDP};
+use cdpkit::{network, page, target};
 use futures::StreamExt;
 use std::io;
 use std::time::Duration;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let host = std::env::var("CDP_HOST").unwrap_or_else(|_| "localhost:9222".to_string());
-    let cdp = CDP::connect(&host).await?;
+    let cdp = support::connect().await?;
     println!("Connected to Chrome");
 
     // Create and attach to page
@@ -24,18 +23,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?;
         let session = cdp.session(attach.session_id);
 
-        // Subscribe before enabling domains so enable-time events cannot be missed
-        let mut request_events = network::events::RequestWillBeSent::subscribe(&session).await?;
-        let mut response_events = network::events::ResponseReceived::subscribe(&session).await?;
-        let mut load_events = page::events::LoadEventFired::subscribe(&session).await?;
+        // One raw stream preserves ConnectionTask delivery order for all three methods. Await
+        // registration before enabling domains so enable-time events cannot be missed.
+        let mut events = session
+            .observe([
+                "Network.requestWillBeSent",
+                "Network.responseReceived",
+                "Page.loadEventFired",
+            ])
+            .await?;
         page::methods::Enable::new().send(&session).await?;
         network::methods::Enable::new().send(&session).await?;
 
         // Navigate
         println!("Navigating to https://example.com");
-        page::methods::Navigate::new("https://example.com")
-            .send(&session)
-            .await?;
+        support::navigate(&session, "https://example.com").await?;
 
         // Monitor network activity
         let mut request_count = 0;
@@ -43,41 +45,38 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let monitor = async {
             loop {
-                tokio::select! {
-                    event = request_events.next() => {
-                        let event = event.ok_or_else(|| io::Error::new(
-                            io::ErrorKind::UnexpectedEof,
-                            "Network.requestWillBeSent stream closed",
-                        ))??;
+                let event = events.next().await.ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::UnexpectedEof, "raw event stream closed")
+                })?;
+
+                match event.method.as_ref() {
+                    "Network.requestWillBeSent" => {
+                        let event: network::events::RequestWillBeSent =
+                            serde_json::from_value((*event.params).clone())?;
                         request_count += 1;
-                        println!("[Request #{}] {} {}",
-                            request_count,
-                            event.request.method,
-                            event.request.url
+                        println!(
+                            "[Request #{} before page load] {} {}",
+                            request_count, event.request.method, event.request.url
                         );
                     }
-                    event = response_events.next() => {
-                        let event = event.ok_or_else(|| io::Error::new(
-                            io::ErrorKind::UnexpectedEof,
-                            "Network.responseReceived stream closed",
-                        ))??;
+                    "Network.responseReceived" => {
+                        let event: network::events::ResponseReceived =
+                            serde_json::from_value((*event.params).clone())?;
                         response_count += 1;
-                        println!("[Response #{}] {} - Status: {}",
-                            response_count,
-                            event.response.url,
-                            event.response.status
+                        println!(
+                            "[Response #{} before page load] {} - Status: {}",
+                            response_count, event.response.url, event.response.status
                         );
                     }
-                    event = load_events.next() => {
-                        event.ok_or_else(|| io::Error::new(
-                            io::ErrorKind::UnexpectedEof,
-                            "Page.loadEventFired stream closed",
-                        ))??;
-                    println!("\nPage loaded!");
-                    println!("Total requests: {}", request_count);
-                    println!("Total responses: {}", response_count);
-                    break Ok::<(), Box<dyn std::error::Error>>(());
+                    "Page.loadEventFired" => {
+                        let event: page::events::LoadEventFired =
+                            serde_json::from_value((*event.params).clone())?;
+                        println!("\nPage loaded at {}", event.timestamp);
+                        println!("Requests observed before page load: {}", request_count);
+                        println!("Responses observed before page load: {}", response_count);
+                        break Ok::<(), Box<dyn std::error::Error>>(());
                     }
+                    method => unreachable!("observe returned unrequested method {method}"),
                 }
             }
         };

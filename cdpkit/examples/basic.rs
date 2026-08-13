@@ -1,14 +1,11 @@
 // Basic example: Connect to Chrome and navigate to a page
 mod support;
 
-use cdpkit::{page, target, CDP};
+use cdpkit::{page, target};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Connect to Chrome (auto-discovers WebSocket URL)
-    // Set CDP_HOST env var to override (e.g., CDP_HOST=localhost:9333)
-    let host = std::env::var("CDP_HOST").unwrap_or_else(|_| "localhost:9222".to_string());
-    let cdp = CDP::connect(&host).await?;
+    let cdp = support::connect().await?;
     println!("Connected to Chrome");
 
     // Create a new page (browser-level command → pass &cdp)
@@ -34,9 +31,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Navigate to a page
         println!("Navigating to https://example.com");
-        page::methods::Navigate::new("https://example.com")
-            .send(&session)
-            .await?;
+        support::navigate(&session, "https://example.com").await?;
 
         // Wait for page load
         let event = support::next_event(&mut events, "Page.loadEventFired").await?;

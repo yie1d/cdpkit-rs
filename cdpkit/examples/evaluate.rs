@@ -1,12 +1,11 @@
 // JavaScript evaluation example: Execute JavaScript and get results
 mod support;
 
-use cdpkit::{page, runtime, target, CDP};
+use cdpkit::{page, runtime, target};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let host = std::env::var("CDP_HOST").unwrap_or_else(|_| "localhost:9222".to_string());
-    let cdp = CDP::connect(&host).await?;
+    let cdp = support::connect().await?;
     println!("Connected to Chrome");
 
     // Create and attach to page
@@ -24,12 +23,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Subscribe before enabling domains so enable-time events cannot be missed
         let mut events = page::events::LoadEventFired::subscribe(&session).await?;
         page::methods::Enable::new().send(&session).await?;
-        runtime::methods::Enable::new().send(&session).await?;
 
         // Navigate and wait for load
-        page::methods::Navigate::new("https://example.com")
-            .send(&session)
-            .await?;
+        support::navigate(&session, "https://example.com").await?;
         support::next_event(&mut events, "Page.loadEventFired").await?;
         println!("Page loaded");
 
