@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-08-13
+
+### Changed
+
+- Aligned the README and connection guides with cdpkit's lower-level CDP
+  positioning and the 0.7 runtime contracts for sessions, event observation,
+  connection inputs, lifecycle, and cleanup.
+- Updated the runnable examples to follow cdpkit 0.7 best practices, including
+  awaited raw observation before domain enablement and navigation, checked
+  navigation errors, configurable discovery/direct WebSocket inputs, bounded
+  cleanup waits, and explicit page-readiness conditions.
+
+### Added
+
+- Added contract tests that keep the examples aligned with connection, ordered
+  observation, navigation, cleanup, and readiness guidance.
+
+This patch release contains documentation, examples, and their contract tests;
+it does not change the public API or runtime implementation.
+
 ## [0.7.0] - 2026-08-12
 
 ### Breaking Changes
