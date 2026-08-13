@@ -4,18 +4,14 @@
 
 Type-safe Rust [Chrome DevTools Protocol (CDP)](https://chromedevtools.github.io/devtools-protocol/) client with async/await support.
 
-Pure CDP protocol implementation. Not another browser automation library.
+cdpkit provides generated, type-safe commands and events for browser-level CDP connections and attached-target sessions, plus raw command and event APIs for dynamic tooling.
 
 ## Features
 
-- 🔒 **Type-safe** - All CDP commands and events are strongly typed with compile-time validation
-- 🚀 **Async-first** - Built on tokio with full async/await support
-- 📡 **Stream-based events** - Handle CDP events using Rust streams with multiplexing and filtering
-- 🎯 **Pure protocol client** - Direct CDP access without abstraction layers, full control
-- 🔄 **Auto-generated bindings** - Generated reproducibly from a committed official CDP snapshot
-- 🪶 **Lightweight** - Minimal dependencies, focused on protocol communication
-- 🔌 **Flexible connection** - Connect to running browser instances without process management
-- 🧩 **Dynamic commands** - Send arbitrary CDP commands by name when typed bindings aren't needed
+- **Direct CDP access** — Browser-level connections and attached-target sessions through typed and raw APIs.
+- **Typed bindings with a raw escape hatch** — Generated commands and events for normal use; `send_raw` and `observe` for dynamic tooling.
+- **Reproducible protocol snapshot** — Bindings are generated offline from committed official CDP inputs pinned to an immutable revision.
+- **Explicit multi-subscriber events** — Every subscription has its own unbounded queue; matching events are broadcast rather than consumed competitively.
 
 ## Prerequisites
 
@@ -31,64 +27,38 @@ google-chrome --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 # Windows
 "C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222 --user-data-dir=%TEMP%\cdp-profile
 
-# Headless mode (no UI)
+# Headless
 chrome --headless --remote-debugging-port=9222 --user-data-dir=/tmp/cdp-profile
 ```
 
-> **Important:** If Chrome is already running, `--remote-debugging-port` will be ignored (Chrome merges into the existing instance). Use `--user-data-dir` to force a separate instance, or close all Chrome windows/processes first.
-
-> **Using your existing logged-in Chrome?** Chrome 136+ supports a toggle that lets you connect to your real profile without launching a new instance. See **[Connecting to Your Existing Chrome](docs/connect-existing-chrome.md)**.
-
-## Key Concepts
-
-- **CDP** — A browser-level connection. Use it for browser commands (create/close targets).
-- **Session** — An owned, cloneable page-level handle bound to a specific tab. It is `Send + Sync + 'static` and can be moved into `tokio::spawn`.
-- **Sender trait** — Both `CDP` and `Session` implement `Sender`. Pass `&cdp` for browser commands, `&session` for page commands.
-- **Enable** — Whether a domain needs enabling is defined by CDP. Many Network and Page events require the corresponding `Enable` command, while other browser events are produced independently. cdpkit does not manage domain state for you.
-- **flatten mode** — `AttachToTarget` / `SetAutoAttach` default to `flatten: true` (required for session events to work). Calling `with_flatten(false)` now fails explicitly with `CdpError::UnsupportedConfiguration(...)` instead of silently creating an unsupported non-flatten session.
-- **Event coverage** — `subscribe(...).await` and `observe(...).await` return only after the connection task has installed the subscription. Events delivered before that boundary are not replayed. Domain enablement remains an explicit, independent CDP command.
-- **Event channel** — Every subscriber has an independent unbounded queue. Matching events fan out to every subscriber without blocking the connection read loop or being stolen by another consumer; slow consumers must manage their own memory exposure.
-- **Session lifecycle** — Every event stream created from a `Session`, including generated `Event::subscribe(&session)` and raw `Session::observe(...)`, filters only on the top-level `sessionId`. These streams do not interpret target lifecycle or end automatically when a target detaches. Observe connection-level lifecycle events such as `Target.detachedFromTarget` separately through `CDP::observe` or generated `Event::subscribe(&cdp)`.
-- **Connection inputs** — `CDP::connect(...)` accepts only `host:port` or `http://host:port` and always requests `/json/version`. Discovery requires one valid `Content-Length` header and rejects transfer-encoded or ambiguous responses. Use `CDP::connect_ws(...)` for a complete `ws://` DevTools URL; `wss://` is not supported.
-- **Connection errors** — `CdpError` has specific variants for connection, discovery, and malformed CDP messages. CDP command errors retain the upstream `code`, `message`, and optional `data` value.
-- **CloseReason** — `CDP::close_reason()` returns why the connection ended (`Normal` / `Remote` / `Error`). The connection is also closed automatically when all `CDP` handles are dropped.
-- **Shutdown wait** — `CDP::closed().await` resolves when the background message loop has actually finished shutting the WebSocket down.
+If Chrome is already running, it may merge into that process and ignore the new remote-debugging flag. Use a separate `--user-data-dir`, or close the existing process first. Some builds also provide an incoming debugging workflow for the current profile; availability and approval behavior vary. See [Connecting to Your Existing Chrome](docs/connect-existing-chrome.md).
 
 ## Quick Start
 
 ```rust
-use cdpkit::{CDP, page, target};
+use cdpkit::{page, target, CDP};
 use futures::StreamExt;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Connect to Chrome
     let cdp = CDP::connect("localhost:9222").await?;
 
-    // Create a new page (browser-level command → pass &cdp)
-    let result = target::methods::CreateTarget::new("https://example.com")
+    let created = target::methods::CreateTarget::new("https://example.com")
         .send(&cdp)
         .await?;
-
-    // Attach to the page
-    let attach = target::methods::AttachToTarget::new(result.target_id)
-        // flatten mode is the default (required for session events)
+    let attached = target::methods::AttachToTarget::new(created.target_id)
         .send(&cdp)
         .await?;
+    let session = cdp.session(attached.session_id);
 
-    // Create a session for page-level commands
-    let session = cdp.session(attach.session_id);
-
-    // Subscribe before enabling the domain or triggering an event-producing action
-    let mut events = page::events::LoadEventFired::subscribe(&session).await?;
+    // Subscribe before enable or any other event-producing action.
+    let mut loads = page::events::LoadEventFired::subscribe(&session).await?;
     page::methods::Enable::new().send(&session).await?;
-
     page::methods::Navigate::new("https://rust-lang.org")
         .send(&session)
         .await?;
 
-    // Wait for the event
-    if let Some(event) = events.next().await.transpose()? {
+    if let Some(event) = loads.next().await.transpose()? {
         println!("Page loaded at {}", event.timestamp);
     }
 
@@ -105,159 +75,91 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 futures = "0.3"
 ```
 
-## Documentation
+## Key Concepts
 
-- **[Examples](cdpkit/examples/)** - Working code examples
-- **[Connect to Existing Chrome](docs/connect-existing-chrome.md)** - Use your logged-in Chrome profile (Chrome 136+)
+- **CDP** — The browser-level connection used for commands such as creating or closing targets.
+- **Session** — An owned, cloneable handle bound to one attached-target session ID. It keeps the connection alive and is `Send + Sync + 'static`; it is not a tab abstraction.
+- **Commands** — Generated builders use `Method::new(...).with_xxx(...).send(&sender).await?`. Send browser commands through `&cdp`, attached-target commands through `&session`, or use `send_raw` when no typed binding fits.
+- **Events** — Generated events use `Event::subscribe(...).await`; raw `CDP::observe(...)` and `Session::observe(...)` patterns accept an exact method, a prefix with one trailing `*`, or standalone `*`. Observation and CDP domain enablement are separate operations.
 
-## Code Generation
+## Typed and Raw Access
 
-cdpkit uses auto-generated bindings from the official Chrome DevTools Protocol specification. The `cdpkit_codegen` tool handles this process.
-
-### Regenerate CDP Bindings
-
-To regenerate from the fixed protocol snapshot committed in this repository:
-
-```bash
-# Run the code generator
-cargo run -p cdpkit_codegen
-
-# The generated code will be written to cdpkit/src/protocol.rs
-```
-
-To intentionally refresh the snapshot, first choose an immutable upstream commit and update `PROTOCOL_REVISION` in `cdpkit_codegen/src/snapshot.rs`. Then run `cargo run -p cdpkit_codegen -- --update`, update `cdpkit_codegen/protocol/README.md`, review both JSON inputs and the generated diff, and commit them together. Normal generation and CI are offline and byte-for-byte stable. Published bindings expose this exact commit as `CDP_PROTOCOL_REVISION` (`f8bae521a2574e3e414b4268d2b9be2b2a633ecf`).
-
-### How It Works
-
-1. **Read Protocol** - Reads the committed `browser_protocol.json` and `js_protocol.json` snapshot (`--update` re-downloads the explicitly pinned revision)
-2. **Parse Specification** - Parses the protocol definition into Rust data structures
-3. **Generate Code** - Generates type-safe Rust code for all CDP domains, commands, and events
-4. **Output** - Writes the generated code to `cdpkit/src/protocol.rs`
-
-The generated code includes:
-- All CDP domains (Page, Network, Runtime, etc.)
-- Strongly-typed command structures with builder patterns in `methods` submodule
-- Response types in `responses` submodule for method return values
-- Event types in `events` submodule for subscription
-- Type definitions in `types` submodule for parameters and shared types
-
-### When to Regenerate
-
-- When Chrome releases a new CDP version
-- When you need experimental CDP features
-- When contributing updates to the protocol bindings
-
-**Note:** The generated `protocol.rs` file is checked into version control, so users don't need to run the generator unless they want to update the protocol version.
-
-## Why cdpkit?
-
-### Direct Protocol Access
-
-cdpkit provides direct access to CDP, giving you full control over browser behavior:
+The following continues from Quick Start and reuses its `cdp` and `session`. Generated builders cover the pinned protocol snapshot, while raw APIs keep dynamic tooling possible without weakening the typed API:
 
 ```rust
-// Send CDP commands directly with all parameters
-let session = cdp.session(session_id);
-page::methods::Navigate::new("https://example.com")
-    .with_referrer("https://google.com")
-    .with_transition_type(page::types::TransitionType::Link)
-    .send(&session)
-    .await?;
+use cdpkit::{runtime, Sender};
+use futures::StreamExt;
 
-// Parse enum values from strings using FromStr
-let transition: page::types::TransitionType = "link".parse()
-    .expect("invalid transition type");
-
-// Convert enum values back to strings using AsRef<str>
-let s: &str = page::types::TransitionType::Link.as_ref(); // "link"
-
-// Access complete return data
-let result = runtime::methods::Evaluate::new("document.title")
+// Continue with the cdp and session created in Quick Start.
+let _title = runtime::methods::Evaluate::new("document.title")
     .with_return_by_value(true)
     .send(&session)
     .await?;
 
-// Send arbitrary commands dynamically when typed bindings aren't needed
-let result = session.send_raw(
-    "Page.navigate",
-    serde_json::json!({"url": "https://example.com"}),
-).await?;
-println!("Frame ID: {}", result["frameId"]);
-```
+let _version = cdp
+    .send_raw("Browser.getVersion", Default::default())
+    .await?;
 
-### Powerful Event Handling
-
-Stream-based event system with composition, filtering, and multiplexing:
-
-```rust
-use futures::StreamExt;
-
-// Subscribe to typed events (session-filtered)
-let mut load_events = page::events::LoadEventFired::subscribe(&session).await?;
-let mut nav_events = page::events::FrameNavigated::subscribe(&session).await?;
-
-// Handle multiple event streams with tokio::select!
-loop {
-    tokio::select! {
-        Some(Ok(event)) = load_events.next() => {
-            println!("Page loaded at {}", event.timestamp);
-        }
-        Some(Ok(event)) = nav_events.next() => {
-            println!("Navigated to {:?}", event.frame.url);
-        }
-        else => break,
-    }
-}
-
-// Observe one or more raw method patterns in one ordered stream
-let mut requests = session.observe([
-    "Network.request*",
-    "Network.response*",
-    "Network.loading*",
-]).await?;
-while let Some(event) = requests.next().await {
+let mut network = session
+    .observe(["Network.request*", "Network.response*"])
+    .await?;
+while let Some(event) = network.next().await {
     println!("{}: {}", event.method, event.params);
 }
 ```
 
-### Compile-Time Type Safety
+## Runtime Contracts
 
-All CDP operations are type-checked, catching errors at compile time:
+- `CDP::connect(...)` accepts `host:port` or `http://host:port` and discovers `/json/version`. `CDP::connect_ws(...)` accepts a complete `ws://` URL. `wss://` is not supported.
+- `AttachToTarget` and `SetAutoAttach` use `flatten: true`; `with_flatten(false)` returns `CdpError::UnsupportedConfiguration`.
+- Await subscription registration before enabling a domain or triggering events. Earlier events are not replayed.
+- Each typed or raw subscriber has an independent unbounded queue. Matching events fan out to every subscriber, so slow consumers must control their own memory exposure.
+- Every stream based on `Session`, including generated `Event::subscribe(&session)` and raw `Session::observe(...)`, filters only by the top-level `sessionId`. It does not interpret target lifecycle or end automatically on detach. Observe connection-level lifecycle events such as `Target.detachedFromTarget` with `CDP::observe` or `Event::subscribe(&cdp)`.
+- The last public `CDP` or `Session` handle dropping closes the connection automatically. Use `CDP::close()` for explicit shutdown, `CDP::closed().await` to await completion, and `CDP::close_reason()` to inspect the result.
 
-```rust
-// ✅ Type-checked: required parameters
-let cmd = page::methods::Navigate::new("https://example.com");
+## Documentation
 
-// ✅ Type-checked: return values
-let result = cmd.send(&session).await?;
-let frame_id: String = result.frame_id;  // Type is known
+- [Crate README](cdpkit/README.md) — Concise consumer guide published with the crate
+- [Examples](cdpkit/examples/) — Runnable examples
+- [API Reference](https://docs.rs/cdpkit) — Generated Rust API documentation
+- [Connect to Existing Chrome](docs/connect-existing-chrome.md) — Browser-provided incoming debugging endpoints
+- [Protocol Snapshot Provenance](cdpkit_codegen/protocol/README.md) — Pinned revision and input hashes
 
-// ❌ Compile error: missing parameter
-let cmd = page::methods::Navigate::new();  // Error: missing url
+## Code Generation
 
-// ❌ Compile error: type mismatch
-let cmd = page::methods::Navigate::new(123);  // Error: expected String
+`cdpkit_codegen` generates `cdpkit/src/protocol.rs` from the committed `browser_protocol.json` and `js_protocol.json` snapshots. Normal generation is offline and deterministic:
+
+```bash
+cargo run -p cdpkit_codegen
 ```
 
-### Use Cases
+Do not edit `cdpkit/src/protocol.rs` by hand. To intentionally update the snapshot:
 
-cdpkit is ideal for:
+1. Select an immutable upstream devtools-protocol commit.
+2. Update `PROTOCOL_REVISION` in `cdpkit_codegen/src/snapshot.rs`.
+3. Run `cargo run -p cdpkit_codegen -- --update`.
+4. Review and commit both JSON inputs, their provenance, and the generated Rust output together.
 
-- **Automated testing** - Precise control over browser behavior
-- **Web scraping** - Monitor network requests and responses
-- **Performance analysis** - Access detailed performance metrics
-- **Debugging tools** - Build custom developer tools
-- **Browser extensions** - Low-level CDP access
+The generated bindings include domains, typed method builders, response types, event types, and shared protocol types. CI regenerates them from the committed inputs and checks byte-for-byte stability.
+
+## Development
+
+```bash
+cargo test --workspace --all-targets --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo +1.75.0 check --workspace --all-targets --locked
+```
 
 ## License
 
 Licensed under either of:
 
-- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or http://www.apache.org/licenses/LICENSE-2.0)
-- MIT license ([LICENSE-MIT](LICENSE-MIT) or http://opensource.org/licenses/MIT)
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <http://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <http://opensource.org/licenses/MIT>)
 
 at your option.
 
 ## References
+
 - [cdp-use](https://github.com/browser-use/cdp-use)
 - [chromiumoxide](https://github.com/mattsse/chromiumoxide)
