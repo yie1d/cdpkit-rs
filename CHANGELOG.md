@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-08-24
+
+### Fixed
+
+- Hardened current-thread connection-task liveness under continuously ready CDP
+  input by periodically yielding cooperatively so command producers, observer
+  registration, and event consumers can be scheduled. This operation-count-based
+  scheduling opportunity does not provide a hard wall-clock latency guarantee.
+
 ## [0.7.1] - 2026-08-13
 
 ### Changed

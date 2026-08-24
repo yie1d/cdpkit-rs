@@ -491,10 +491,20 @@ impl ConnectionTask {
             + Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
             + Unpin,
     {
+        // Bound the amount of synchronously-ready work this task can process before
+        // giving other tasks a chance to produce or consume connection work.
+        const COOPERATIVE_INPUT_BUDGET: usize = 32;
+
         debug!("Starting message loop");
+        let mut remaining_input_budget = COOPERATIVE_INPUT_BUDGET;
         let exit_reason = 'connection: loop {
             if self.shared.shutdown_requested.load(Ordering::Acquire) {
                 break graceful_shutdown(&mut ws).await;
+            }
+            if remaining_input_budget == 0 {
+                tokio::task::yield_now().await;
+                remaining_input_budget = COOPERATIVE_INPUT_BUDGET;
+                continue;
             }
 
             let shared = Arc::clone(&self.shared);
@@ -513,6 +523,7 @@ impl ConnectionTask {
                     }
                 } => input,
             };
+            remaining_input_budget -= 1;
 
             match input {
                 ConnectionInput::Incoming(msg) => match msg {
@@ -1070,6 +1081,264 @@ mod tests {
             reads_before_send.load(Ordering::Relaxed) < 64,
             "command queue was serviced only after {} inbound messages",
             reads_before_send.load(Ordering::Relaxed)
+        );
+    }
+
+    struct LateInputWebSocket {
+        remaining_noise: usize,
+        reads: Arc<AtomicUsize>,
+        queued_inbound: std::collections::VecDeque<Message>,
+        write_seen: Option<oneshot::Sender<(u64, usize)>>,
+    }
+
+    impl Stream for LateInputWebSocket {
+        type Item = Result<Message, tokio_tungstenite::tungstenite::Error>;
+
+        fn poll_next(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            if let Some(message) = self.queued_inbound.pop_front() {
+                self.reads.fetch_add(1, Ordering::SeqCst);
+                return Poll::Ready(Some(Ok(message)));
+            }
+            if self.remaining_noise == 0 {
+                return Poll::Pending;
+            }
+
+            self.remaining_noise -= 1;
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            Poll::Ready(Some(Ok(Message::Text(
+                r#"{"method":"Runtime.noise","params":{}}"#.into(),
+            ))))
+        }
+    }
+
+    impl Sink<Message> for LateInputWebSocket {
+        type Error = tokio_tungstenite::tungstenite::Error;
+
+        fn poll_ready(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn start_send(mut self: Pin<&mut Self>, item: Message) -> Result<(), Self::Error> {
+            match item {
+                Message::Text(text) => {
+                    let command: Value = serde_json::from_str(&text).unwrap();
+                    let id = command.get("id").and_then(Value::as_u64).unwrap();
+                    let reads_at_write = self.reads.load(Ordering::SeqCst);
+                    self.write_seen
+                        .take()
+                        .expect("test transport received more than one command")
+                        .send((id, reads_at_write))
+                        .expect("write milestone receiver dropped");
+
+                    for message in [
+                        serde_json::json!({
+                            "id": id,
+                            "result": {"phase": "response"}
+                        }),
+                        serde_json::json!({
+                            "method": "Target.targetCreated",
+                            "params": {"phase": "browser"}
+                        }),
+                        serde_json::json!({
+                            "method": "Target.targetInfoChanged",
+                            "sessionId": "session-B",
+                            "params": {"phase": "session-b"}
+                        }),
+                        serde_json::json!({
+                            "method": "Target.detachedFromTarget",
+                            "sessionId": "session-A",
+                            "params": {"phase": "session-a"}
+                        }),
+                    ] {
+                        self.queued_inbound
+                            .push_back(Message::Text(message.to_string().into()));
+                    }
+                }
+                Message::Close(frame) => {
+                    self.queued_inbound.push_back(Message::Close(frame));
+                }
+                other => panic!("unexpected outbound test message: {other:?}"),
+            }
+            Ok(())
+        }
+
+        fn poll_flush(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_close(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn continuously_ready_inbound_yields_to_late_observers_command_and_consumers() {
+        const NOISE_READS: usize = 4096;
+        const PRODUCER_START_AFTER: usize = 8;
+        const BROWSER_OBSERVERS: usize = 8;
+        const RESPONSE_AND_EVENTS: usize = 4;
+
+        struct LateProgress {
+            producer_started_at: usize,
+            browser_ack_reads: Vec<usize>,
+            session_ack_reads: usize,
+            response_reads: usize,
+            browser_delivery_reads: usize,
+            session_delivery_reads: usize,
+        }
+
+        let (close_complete, close_complete_rx) = watch::channel(false);
+        let shared = Arc::new(SharedConnectionState {
+            pending: Arc::new(Mutex::new(PendingRequests::default())),
+            shutdown_requested: AtomicBool::new(false),
+            shutdown_notify: Notify::new(),
+            finalized: AtomicBool::new(false),
+            close_complete,
+            _close_complete_rx: close_complete_rx,
+            command_timeout: Mutex::new(Duration::from_secs(2)),
+            close_reason: Mutex::new(None),
+        });
+        let (command_tx, command_rx) = mpsc::channel(1);
+        let (observation_tx, observation_rx) = mpsc::unbounded_channel();
+        let inner = Arc::new(CDPInner {
+            tx: command_tx,
+            observation_tx,
+            shared: Arc::clone(&shared),
+            next_id: AtomicU64::new(1),
+        });
+        let reads = Arc::new(AtomicUsize::new(0));
+        let (write_seen, write_seen_rx) = oneshot::channel();
+
+        let connection = tokio::spawn({
+            let shared = Arc::clone(&shared);
+            let reads = Arc::clone(&reads);
+            async move {
+                ConnectionTask {
+                    shared,
+                    listeners: EventListeners::new(),
+                }
+                .run(
+                    LateInputWebSocket {
+                        remaining_noise: NOISE_READS,
+                        reads,
+                        queued_inbound: std::collections::VecDeque::new(),
+                        write_seen: Some(write_seen),
+                    },
+                    command_rx,
+                    observation_rx,
+                )
+                .await;
+            }
+        });
+
+        let late_work = tokio::spawn({
+            let inner = Arc::clone(&inner);
+            let reads = Arc::clone(&reads);
+            async move {
+                while reads.load(Ordering::SeqCst) < PRODUCER_START_AFTER {
+                    tokio::task::yield_now().await;
+                }
+                let producer_started_at = reads.load(Ordering::SeqCst);
+
+                let mut browser_streams = Vec::with_capacity(BROWSER_OBSERVERS);
+                let mut browser_ack_reads = Vec::with_capacity(BROWSER_OBSERVERS);
+                for _ in 0..BROWSER_OBSERVERS {
+                    browser_streams.push(inner.observe(["Target.*"], None).await.unwrap());
+                    browser_ack_reads.push(reads.load(Ordering::SeqCst));
+                }
+                let mut session_stream = inner
+                    .observe(["Target.*"], Some("session-A".to_owned()))
+                    .await
+                    .unwrap();
+                let session_ack_reads = reads.load(Ordering::SeqCst);
+
+                let response = inner
+                    .send_raw("Target.testLateCommand", serde_json::json!({}), None)
+                    .await
+                    .unwrap();
+                assert_eq!(response["phase"], "response");
+                let response_reads = reads.load(Ordering::SeqCst);
+
+                for stream in &mut browser_streams {
+                    let mut phases = Vec::new();
+                    for _ in 0..3 {
+                        let event = stream.next().await.expect("browser observer ended");
+                        phases.push(event.params["phase"].as_str().unwrap().to_owned());
+                    }
+                    assert_eq!(phases, ["browser", "session-b", "session-a"]);
+                }
+                let browser_delivery_reads = reads.load(Ordering::SeqCst);
+
+                let session_event = session_stream.next().await.expect("session observer ended");
+                assert_eq!(session_event.params["phase"], "session-a");
+                assert_eq!(session_event.session_id.as_deref(), Some("session-A"));
+                let session_delivery_reads = reads.load(Ordering::SeqCst);
+
+                LateProgress {
+                    producer_started_at,
+                    browser_ack_reads,
+                    session_ack_reads,
+                    response_reads,
+                    browser_delivery_reads,
+                    session_delivery_reads,
+                }
+            }
+        });
+
+        let (command_id, command_write_reads) =
+            tokio::time::timeout(Duration::from_secs(2), write_seen_rx)
+                .await
+                .expect("late command was never written")
+                .expect("connection task dropped the write milestone");
+        assert_eq!(command_id, 1);
+        let progress = tokio::time::timeout(Duration::from_secs(2), late_work)
+            .await
+            .expect("late observer/command task deadlocked")
+            .expect("late observer/command task panicked");
+
+        inner.close();
+        tokio::time::timeout(Duration::from_secs(2), connection)
+            .await
+            .expect("connection task did not stop")
+            .unwrap();
+
+        assert!(
+            progress.producer_started_at >= PRODUCER_START_AFTER,
+            "late producer ran before the connection task entered its inbound burst"
+        );
+        let total_ready_inbound = NOISE_READS + RESPONSE_AND_EVENTS;
+        let made_cooperative_progress = progress.producer_started_at < NOISE_READS
+            && progress
+                .browser_ack_reads
+                .iter()
+                .all(|reads| *reads < NOISE_READS)
+            && progress.session_ack_reads < NOISE_READS
+            && command_write_reads < NOISE_READS
+            && progress.response_reads < total_ready_inbound
+            && progress.browser_delivery_reads < total_ready_inbound
+            && progress.session_delivery_reads < total_ready_inbound;
+        assert!(
+            made_cooperative_progress,
+            "continuously ready inbound monopolized the current-thread runtime: \
+             noise_reads={NOISE_READS}, producer_started_at={}, browser_registration_acks={:?}, \
+             session_registration_ack={}, websocket_command_write={}, command_response={}, \
+             browser_event_delivery={}, session_event_delivery={}",
+            progress.producer_started_at,
+            progress.browser_ack_reads,
+            progress.session_ack_reads,
+            command_write_reads,
+            progress.response_reads,
+            progress.browser_delivery_reads,
+            progress.session_delivery_reads,
         );
     }
 
