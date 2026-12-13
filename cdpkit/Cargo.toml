@@ -11,6 +11,9 @@ keywords = ["chrome", "devtools", "cdp", "protocol", "browser"]
 categories = ["web-programming", "api-bindings"]
 readme = "README.md"
 
+[features]
+wss = ["dep:rustls", "dep:webpki-roots", "tokio-tungstenite/rustls-tls-webpki-roots"]
+
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -21,6 +24,8 @@ futures = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 httparse = { workspace = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+webpki-roots = { version = "1", optional = true }
 
 [dev-dependencies]
 base64 = "0.22"

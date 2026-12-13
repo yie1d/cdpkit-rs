@@ -32,7 +32,7 @@ pub enum CdpError {
     #[error("Invalid event pattern: {0}")]
     InvalidEventPattern(String),
 
-    /// Direct WebSocket URL used a scheme other than `ws`.
+    /// The direct WebSocket scheme is unavailable in this build.
     #[error("Unsupported WebSocket scheme: {0}")]
     UnsupportedWebSocketScheme(String),
 

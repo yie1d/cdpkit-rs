@@ -113,7 +113,7 @@ while let Some(event) = network.next().await {
 
 ## 运行时契约
 
-- `CDP::connect(...)` 接受 `host:port` 或 `http://host:port`，并发现 `/json/version`。完整 `ws://` URL 使用 `CDP::connect_ws(...)`；不支持 `wss://`。
+- `CDP::connect(...)` 接受 `host:port` 或 `http://host:port`，并发现 `/json/version`。完整 WebSocket URL 使用 `CDP::connect_ws(...)`。`ws://` 默认可用，`wss://` 需要启用 `wss` Cargo 功能。
 - `AttachToTarget` 和 `SetAutoAttach` 使用 `flatten: true`；显式 `with_flatten(false)` 会返回 `CdpError::UnsupportedConfiguration`。
 - 必须等待订阅注册完成，再启用 domain 或触发事件；此前的事件不会重放。
 - 每个类型化或原始订阅者都有独立无界队列。匹配事件广播给所有订阅者，慢消费者需要自行控制内存占用。

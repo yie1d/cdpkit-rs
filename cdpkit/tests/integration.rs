@@ -418,6 +418,7 @@ async fn structurally_invalid_messages_fail_pending_commands_immediately() {
     }
 }
 
+#[cfg(not(feature = "wss"))]
 #[tokio::test]
 async fn secure_websocket_urls_are_rejected_before_network_io() {
     let error = match CDP::connect_ws("wss://127.0.0.1:9/devtools/browser/test").await {
@@ -429,6 +430,24 @@ async fn secure_websocket_urls_are_rejected_before_network_io() {
         CdpError::UnsupportedWebSocketScheme(ref scheme) if scheme == "wss"
     ));
     assert!(error.is_connection_failed());
+}
+
+#[cfg(feature = "wss")]
+#[tokio::test]
+async fn secure_websocket_urls_start_tls() {
+    use tokio::io::AsyncReadExt;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut connection, _) = listener.accept().await.unwrap();
+        // A TLS handshake record comes before any HTTP upgrade request.
+        assert_eq!(connection.read_u8().await.unwrap(), 0x16);
+    });
+    let url = format!("wss://localhost:{}/devtools/browser/test", address.port());
+    let result = CDP::connect_ws_with_timeout(&url, Duration::from_secs(5)).await;
+    assert!(matches!(result, Err(CdpError::WebSocket(_))));
+    server.await.unwrap();
 }
 
 #[tokio::test]

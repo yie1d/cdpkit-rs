@@ -325,7 +325,7 @@ impl CDP {
     /// Connect to Chrome through HTTP discovery (most common usage).
     ///
     /// Accepts only `host:port` or `http://host:port`, then discovers the WebSocket URL
-    /// from `/json/version`. Use [`CDP::connect_ws`] for complete `ws://` URLs.
+    /// from `/json/version`. Use [`CDP::connect_ws`] for complete WebSocket URLs.
     /// Discovery accepts Chrome responses with one valid `Content-Length` header;
     /// transfer-encoded and ambiguously framed responses are rejected.
     /// Uses a default WebSocket handshake timeout of 30 seconds.
@@ -345,7 +345,7 @@ impl CDP {
     /// Connect through HTTP discovery with a custom WebSocket handshake timeout.
     ///
     /// Accepts only `host:port` or `http://host:port`. Use
-    /// [`CDP::connect_ws_with_timeout`] for complete `ws://` URLs.
+    /// [`CDP::connect_ws_with_timeout`] for complete WebSocket URLs.
     /// The `timeout` controls how long to wait for the WebSocket handshake to complete.
     /// The HTTP discovery phase (`/json/version`) has its own independent 10s timeout.
     ///
@@ -363,16 +363,18 @@ impl CDP {
         Self::connect_ws_with_timeout(&ws_url, timeout).await
     }
 
-    /// Connect directly using a complete `ws://` WebSocket URL.
-    /// Secure `wss://` endpoints are not supported.
+    /// Connect directly using a complete browser-level WebSocket URL.
+    /// The optional `wss` feature supports TLS using the bundled WebPKI roots.
+    /// Keep provider URLs private when they contain credentials.
     ///
     /// Uses a default WebSocket handshake timeout of 30 seconds.
     pub async fn connect_ws(url: &str) -> Result<Self, CdpError> {
         Self::connect_ws_with_timeout(url, DEFAULT_CONNECT_TIMEOUT).await
     }
 
-    /// Connect directly using a complete `ws://` URL with a custom handshake timeout.
-    /// Secure `wss://` endpoints are rejected before network I/O.
+    /// Connect directly using a complete WebSocket URL with a custom handshake timeout.
+    /// Secure `wss://` endpoints require the `wss` feature and are rejected before
+    /// network I/O when it is disabled.
     ///
     /// The `timeout` controls how long to wait for the WebSocket handshake to complete.
     /// If the handshake does not finish within the given duration, returns
@@ -389,7 +391,9 @@ impl CDP {
     /// ```
     pub async fn connect_ws_with_timeout(url: &str, timeout: Duration) -> Result<Self, CdpError> {
         if let Some((scheme, _)) = url.split_once("://") {
-            if !scheme.eq_ignore_ascii_case("ws") {
+            let supported = scheme.eq_ignore_ascii_case("ws")
+                || (cfg!(feature = "wss") && scheme.eq_ignore_ascii_case("wss"));
+            if !supported {
                 return Err(CdpError::UnsupportedWebSocketScheme(
                     scheme.to_ascii_lowercase(),
                 ));

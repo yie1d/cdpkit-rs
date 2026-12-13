@@ -110,7 +110,7 @@ while let Some(event) = network.next().await {
 
 ## Runtime Contracts
 
-- `CDP::connect(...)` accepts `host:port` or `http://host:port` and discovers `/json/version`. `CDP::connect_ws(...)` accepts a complete `ws://` URL. `wss://` is not supported.
+- `CDP::connect(...)` accepts `host:port` or `http://host:port` and discovers `/json/version`. `CDP::connect_ws(...)` accepts a complete `ws://` URL, or `wss://` with the optional Cargo feature `wss`.
 - `AttachToTarget` and `SetAutoAttach` use `flatten: true`; `with_flatten(false)` returns `CdpError::UnsupportedConfiguration`.
 - Await subscription registration before enabling a domain or triggering events. Earlier events are not replayed.
 - Each typed or raw subscriber has an independent unbounded queue. Matching events fan out to every subscriber, so slow consumers must control their own memory exposure.
