@@ -259,9 +259,37 @@ fn parse_incoming_message(value: Value) -> Result<IncomingMessage, String> {
 
 impl CDPInner {
     pub async fn connect(url: &str, connect_timeout: Duration) -> Result<Arc<Self>, CdpError> {
-        info!("Connecting to CDP at {}", url);
+        info!("Connecting to CDP");
 
-        let (ws, _) = tokio::time::timeout(connect_timeout, connect_async(url))
+        let handshake = async {
+            #[cfg(feature = "wss")]
+            if url
+                .split_once("://")
+                .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("wss"))
+            {
+                let roots = rustls::RootCertStore {
+                    roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+                };
+                let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+                    rustls::crypto::ring::default_provider(),
+                ))
+                .with_safe_default_protocol_versions()
+                .map_err(|error| CdpError::UnsupportedConfiguration(error.to_string()))?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+                let connector = tokio_tungstenite::Connector::Rustls(Arc::new(config));
+                return tokio_tungstenite::connect_async_tls_with_config(
+                    url,
+                    None,
+                    false,
+                    Some(connector),
+                )
+                .await
+                .map_err(CdpError::from);
+            }
+            connect_async(url).await.map_err(CdpError::from)
+        };
+        let (ws, _) = tokio::time::timeout(connect_timeout, handshake)
             .await
             .map_err(|_| CdpError::HandshakeTimeout)??;
 

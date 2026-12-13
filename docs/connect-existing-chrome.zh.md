@@ -106,7 +106,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-如果 Chrome 刚启动，文件缺失或格式无效时应在有界时间内重试读取。WebSocket 握手失败后也应先重新读取文件再重试，因为格式合法的 URL 仍可能已经过期。完整 `ws://` URL 使用 `CDP::connect_ws` 或 `CDP::connect_ws_with_timeout`；cdpkit 不支持 `wss://`。
+如果 Chrome 刚启动，文件缺失或格式无效时应在有界时间内重试读取。WebSocket 握手失败后也应先重新读取文件再重试，因为格式合法的 URL 仍可能已经过期。完整 WebSocket URL 使用 `CDP::connect_ws` 或 `CDP::connect_ws_with_timeout`。连接托管的 `wss://` 端点需要启用 `wss` Cargo 功能。
 
 ## 共享浏览器的风险
 

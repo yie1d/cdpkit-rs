@@ -106,7 +106,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-If Chrome has just started, retry reading the file for a bounded period when it is missing or invalid. If the WebSocket handshake fails, re-read the file before retrying because a valid-looking URL may still be stale. cdpkit accepts complete `ws://` URLs through `CDP::connect_ws` or `CDP::connect_ws_with_timeout`; it does not support `wss://`.
+If Chrome has just started, retry reading the file for a bounded period when it is missing or invalid. If the WebSocket handshake fails, re-read the file before retrying because a valid-looking URL may still be stale. Use `CDP::connect_ws` or `CDP::connect_ws_with_timeout` for a complete WebSocket URL. For a hosted `wss://` endpoint, enable the `wss` Cargo feature.
 
 ## Shared-browser risks
 

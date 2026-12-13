@@ -101,12 +101,21 @@ while let Some(event) = network.next().await {
 
 ## Runtime Contracts
 
-- `CDP::connect(...)` accepts `host:port` or `http://host:port`; `CDP::connect_ws(...)` accepts `ws://`. `wss://` is not supported.
+- `CDP::connect(...)` discovers a WebSocket from `host:port` or `http://host:port`. `CDP::connect_ws(...)` accepts a complete `ws://` URL, or `wss://` with the optional Cargo feature `wss`.
 - Attach operations require flatten mode, which is enabled by default.
 - Subscription registration is asynchronous and does not enable a CDP domain. Await it first; events are not replayed.
 - Every subscriber has an independent unbounded queue. Matching events are broadcast, and slow consumers must manage memory exposure.
 - All `Session`-based streams, including generated `Event::subscribe(&session)` and raw `Session::observe(...)`, filter only by top-level `sessionId`. They do not interpret target lifecycle or end on detach. Observe `Target.detachedFromTarget` and other connection-level lifecycle events with `CDP::observe` or `Event::subscribe(&cdp)`.
 - The connection closes after the last public `CDP` or `Session` handle drops. Explicit shutdown is available through `CDP::close()`, `CDP::closed().await`, and `CDP::close_reason()`.
+
+## Connect to a hosted Chromium browser
+
+When a hosted Chromium service supplies a browser-level URL, such as a
+[Cloudbrowser virtual browser](https://cloudbrowser.tv/virtual-browser#virtual-browser-automation),
+add cdpkit with the `wss` feature and pass the complete URL to `CDP::connect_ws`.
+Supply the URL through private configuration and keep its path and query intact.
+`CDP::close()` closes the CDP connection. Use the provider's controls to manage
+its browser lifecycle.
 
 ## Documentation
 

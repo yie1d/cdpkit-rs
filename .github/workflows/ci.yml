@@ -61,6 +61,9 @@ jobs:
       - name: cargo test
         run: cargo +stable test --workspace --locked
 
+      - name: cargo test with WebSocket TLS
+        run: cargo +stable test -p cdpkit --features wss --locked
+
       - name: cargo clippy
         run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
 
